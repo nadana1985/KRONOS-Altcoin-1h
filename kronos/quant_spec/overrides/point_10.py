@@ -16,24 +16,14 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_10")
 
-_DEFAULT_CONFIG = {
-    "tau_measured_latency": 5000.0,
-    "timestamp_col": "close_time"
-}
 
 
-def _load_point_10_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_10", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_systemic_timestamp_latency_truncation(
     CT: Union[pd.Series, np.ndarray],
     system_time_ms: Optional[float] = None,
-    tau_measured_latency: float = _DEFAULT_CONFIG["tau_measured_latency"]
+    tau_measured_latency: float = None
 ) -> pd.Series:
     """
     Computes a high-speed boolean mask array filter for data settlement.
@@ -51,12 +41,12 @@ def compute_systemic_timestamp_latency_truncation(
 
 
 def compute_point_10_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Standardized entrypoint routing to Systemic Timestamp Latency Truncation.
     
@@ -65,14 +55,16 @@ def compute_point_10_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.0
     else:
         df_in = df
         raw_val = float(raw_value) if raw_value is not None else 0.0
-
-    cfg = _load_point_10_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     t_col = kwargs.get("timestamp_col", cfg["timestamp_col"])

@@ -46,6 +46,8 @@ def _causal_dcc_garch_kernel(
         out_vol[0] = np.sqrt(sigma2_1)
     
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         # 1. GARCH updates (CAUSALITY BARRIER: exclusively t-1 data)
         sigma2_1 = omega_1 + alpha_g * (r1[t-1]**2) + beta_g * sigma2_1
         sigma2_2 = omega_2 + alpha_g * (r2[t-1]**2) + beta_g * sigma2_2
@@ -108,10 +110,20 @@ def _causal_dcc_garch_kernel(
         
     return out_vol
 
-def compute_point_54_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '', market_returns: Optional[pd.Series] = None) -> pd.Series:
+def compute_point_54_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes DCC-GARCH Multi-Asset Volatility dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="dcc_garch_multi_asset_vol")

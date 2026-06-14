@@ -21,6 +21,8 @@ def _causal_realized_kernel_jump_vol(returns: np.ndarray, window_sizes: np.ndarr
     pi_factor = np.pi / 2.0
     
     for t in range(2, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = int(window_sizes[t])
         if w < 3:
             w = 20
@@ -65,10 +67,20 @@ def _causal_realized_kernel_jump_vol(returns: np.ndarray, window_sizes: np.ndarr
         
     return out
 
-def compute_point_60_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_60_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes Realized Kernel + Jump Component Decomposition dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="realized_kernel_jump_decomp")

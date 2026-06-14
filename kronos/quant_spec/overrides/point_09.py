@@ -19,28 +19,16 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_09")
 
-_DEFAULT_CONFIG = {
-    "W": 24,
-    "kappa": 0.25,
-    "fallback_bandwidth": 0.005,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_09_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_09", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_dynamic_atr_bandwidths(
     high: Union[pd.Series, np.ndarray],
     low: Union[pd.Series, np.ndarray],
     close: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    kappa: float = _DEFAULT_CONFIG["kappa"],
+    W: int = None,
+    kappa: float = None,
 ) -> pd.Series:
     """
     Computes a strictly causal, dynamic floating-point series of ATR-scaled bandwidths.
@@ -82,12 +70,12 @@ def compute_dynamic_atr_bandwidths(
 
 
 def compute_point_09_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     Processes the DataFrame securely without slow loops, returning the dynamic
@@ -98,8 +86,11 @@ def compute_point_09_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    cfg = _load_point_09_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_val = int(kwargs.get("W", cfg["W"]))

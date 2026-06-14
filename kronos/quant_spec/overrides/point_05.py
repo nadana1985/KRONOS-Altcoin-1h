@@ -15,23 +15,8 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_05")
 
-_DEFAULT_CONFIG = {
-    "M": 168,
-    "W_min": 2,
-    "W_max": 72,
-    "target_multiplier": 1.0,
-    "fallback_window": 24,
-    "volume_col": "quote_asset_volume",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_05_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_05", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_dynamic_volume_density_windows(
@@ -41,7 +26,7 @@ def compute_dynamic_volume_density_windows(
     W_max: int,
     target_multiplier: float,
     fallback_window: int,
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    eps: float = None
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes dynamic window lengths W_t to clear rolling volume density targets.
@@ -87,12 +72,12 @@ def compute_dynamic_volume_density_windows(
 
 
 def compute_point_05_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Standardized entrypoint routing to Synthetic Quote Volume-Imbalance Aggregation.
     
@@ -101,14 +86,16 @@ def compute_point_05_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        W_base_val = int(kwargs.get("W_base", _DEFAULT_CONFIG["M"]))
+        W_base_val = int(kwargs["W_base"])
     else:
         df_in = df
-        W_base_val = int(raw_value) if raw_value is not None else int(kwargs.get("W_base", _DEFAULT_CONFIG["M"]))
-
-    cfg = _load_point_05_config(engine)
+        W_base_val = int(raw_value) if raw_value is not None else int(kwargs["W_base"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     vol_col = kwargs.get("volume_col", cfg["volume_col"])

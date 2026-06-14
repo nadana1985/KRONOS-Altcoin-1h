@@ -39,6 +39,8 @@ def _causal_rs_filtered_vol_kernel(
         rs_terms[i] = term1 + term2
         
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = int(window_sizes[t])
         start = max(1, t - w)
         end = t # CAUSALITY BARRIER: strictly < t
@@ -62,10 +64,20 @@ def _causal_rs_filtered_vol_kernel(
         
     return out
 
-def compute_point_57_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_57_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes Bid-Ask Filtered Rogers-Satchell Volatility dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or not all(col in df.columns for col in ['open', 'high', 'low', 'close']):
         return pd.Series(dtype=np.float64, name="bid_ask_filtered_rs_vol")

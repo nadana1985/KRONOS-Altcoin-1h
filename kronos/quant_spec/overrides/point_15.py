@@ -15,29 +15,16 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_15")
 
-_DEFAULT_CONFIG = {
-    "W": 100,
-    "phi": 2.0,
-    "min_scale": 0.1,
-    "fallback_barrier": 0.02,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_15_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_15", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_skewness_weighted_asymmetric_barriers(
     close: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    phi: float = _DEFAULT_CONFIG["phi"],
-    min_scale: float = _DEFAULT_CONFIG["min_scale"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W: int = None,
+    phi: float = None,
+    min_scale: float = None,
+    eps: float = None
 ) -> Tuple[pd.Series, pd.Series]:
     """
     Computes rolling dynamic Skewness-Weighted Asymmetric Barriers for Risk Management.
@@ -81,15 +68,12 @@ def compute_skewness_weighted_asymmetric_barriers(
 
 
 def compute_point_15_override(
-    raw_barrier: Optional[float] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    W: Optional[int] = None,
-    phi: Optional[float] = None,
-    *args,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     Accepts both:
@@ -101,6 +85,10 @@ def compute_point_15_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if len(args) > 0 and isinstance(args[0], pd.DataFrame):
         df_in = args[0]
     elif df is not None:
@@ -109,8 +97,6 @@ def compute_point_15_override(
         df_in = raw_barrier
     else:
         df_in = None
-
-    cfg = _load_point_15_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     r_bar = raw_barrier if not isinstance(raw_barrier, pd.DataFrame) else float(cfg["fallback_barrier"])

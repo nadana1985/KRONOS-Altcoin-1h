@@ -15,32 +15,18 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_07")
 
-_DEFAULT_CONFIG = {
-    "W": 100,
-    "max_degree": 3,
-    "alpha": 0.05,
-    "forward_return_col": "forward_returns",
-    "epsilon": 1e-12,
-    "ridge_penalty": 1e-8
-}
 
 
-def _load_point_07_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_07", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_evolved_parsimonious_polynomial(
     X: Union[pd.DataFrame, np.ndarray],
     Y: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    max_degree: int = _DEFAULT_CONFIG["max_degree"],
-    alpha: float = _DEFAULT_CONFIG["alpha"],
-    eps: float = _DEFAULT_CONFIG["epsilon"],
-    ridge: float = _DEFAULT_CONFIG["ridge_penalty"]
+    W: int = None,
+    max_degree: int = None,
+    alpha: float = None,
+    eps: float = None,
+    ridge: float = None
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes a dynamically evolved polynomial mapping using out-of-sample GP approximation.
@@ -122,12 +108,12 @@ def compute_evolved_parsimonious_polynomial(
 
 
 def compute_point_07_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Standardized entrypoint routing to GP Evolved Parsimonious Polynomial Mapping.
     
@@ -136,9 +122,11 @@ def compute_point_07_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    
-    cfg = _load_point_07_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     ret_col = kwargs.get("forward_return_col", cfg["forward_return_col"])

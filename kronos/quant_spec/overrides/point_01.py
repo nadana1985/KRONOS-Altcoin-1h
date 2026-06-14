@@ -18,28 +18,14 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 logger = logging.getLogger("kronos.overrides.point_01")
 
-_DEFAULT_CONFIG = {
-    "lookback": 100,
-    "quantile": 0.30,
-    "min_periods": 20,
-    "fallback_pass_through": True,
-    "vectorized_quantile": 0.65,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_01_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_01", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_vectorized_quantile_veto(
     slot_15: Union[pd.Series, np.ndarray],
     W: int,
-    vectorized_quantile: float = _DEFAULT_CONFIG["vectorized_quantile"],
+    vectorized_quantile: float = None,
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes a boolean veto mask for slot_15 values based on a rolling empirical quantile.
@@ -63,12 +49,12 @@ def compute_vectorized_quantile_veto(
 
 
 def compute_point_01_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Unified entry point routing to either vectorized series veto or legacy scalar veto.
     
@@ -77,7 +63,9 @@ def compute_point_01_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
-    cfg = _load_point_01_config(engine)
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
     
     # Check if we are running in vectorized or scalar mode
     if isinstance(raw_value, pd.DataFrame):

@@ -16,46 +16,19 @@ from kronos.quant_spec.overrides.utils import compute_volatility_scaled_window
 
 _logger = logging.getLogger("kronos.bias_override.point_02")
 
-_DEFAULT_CONFIG = {
-    "gamma": 0.5,
-    "vol_short_window": 20,
-    "vol_reference_window": 100,
-    "vol_reference_method": "median",
-    "min_lookback": 20,
-    "max_lookback": 500,
-    "min_data_density": 30,
-    "fallback_multiplier": 1.0,
-    "slot15_history_base": 100,
-    "vpin_base": 100,
-    "ofi_base": 50,
-    
-    # Vectorized / Dynamic lookback defaults
-    "vectorized_base_window": 168,
-    "vectorized_short_window": 24,
-    "vectorized_long_window": 168,
-    "vectorized_min_window": 24,
-    "vectorized_max_window": 336,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_02_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_02", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def _compute_relative_volatility(df: pd.DataFrame, cfg: Dict[str, Any]) -> float:
-    ref_window = cfg.get("vol_reference_window", _DEFAULT_CONFIG["vol_reference_window"])
+    ref_window = kwargs["vol_reference_window"]
     if df is None or len(df) < ref_window:
         return 1.0
     try:
         close = pd.to_numeric(df["close"], errors="coerce")
-        eps = float(cfg.get("epsilon", _DEFAULT_CONFIG["epsilon"]))
+        eps = float(kwargs["epsilon"])
         ret = np.log((close / close.shift(1).clip(lower=eps)).clip(lower=eps)).dropna()
-        short_vol = ret.tail(cfg.get("vol_short_window", _DEFAULT_CONFIG["vol_short_window"])).std()
+        short_vol = ret.tail(kwargs["vol_short_window"]).std()
         ref_vol = ret.tail(ref_window).std()
         
         if not np.isfinite(short_vol) or not np.isfinite(ref_vol) or ref_vol <= 0:
@@ -67,7 +40,6 @@ def _compute_relative_volatility(df: pd.DataFrame, cfg: Dict[str, Any]) -> float
 
 
 def get_volatility_scaled_window(base_window: int, df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
-    cfg = _load_point_02_config(engine)
     rel_vol = _compute_relative_volatility(df, cfg)
     return int(compute_volatility_scaled_window(
         base_window, 
@@ -79,17 +51,14 @@ def get_volatility_scaled_window(base_window: int, df: pd.DataFrame, symbol: str
 
 
 def get_slot15_history_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
-    cfg = _load_point_02_config(engine)
     return get_volatility_scaled_window(cfg["slot15_history_base"], df, symbol, engine, **kwargs)
 
 
 def get_vpin_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
-    cfg = _load_point_02_config(engine)
     return get_volatility_scaled_window(cfg["vpin_base"], df, symbol, engine, **kwargs)
 
 
 def get_ofi_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
-    cfg = _load_point_02_config(engine)
     return get_volatility_scaled_window(cfg["ofi_base"], df, symbol, engine, **kwargs)
 
 
@@ -101,7 +70,7 @@ def compute_dynamic_lookback_windows(
     long_window: int,
     W_min: int,
     W_max: int,
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    eps: float = None
 ) -> Union[pd.Series, np.ndarray]:
     is_series = isinstance(close, pd.Series)
     s = pd.Series(close) if not is_series else close
@@ -125,12 +94,12 @@ def compute_dynamic_lookback_windows(
 
 
 def compute_point_02_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Standardized entrypoint routing to Dynamic Volatility-Scaled Lookback calculations.
     
@@ -139,16 +108,18 @@ def compute_point_02_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         is_vectorized_call = True
-        W_base = int(kwargs.get("base_window", _DEFAULT_CONFIG["vectorized_base_window"]))
+        W_base = int(kwargs["base_window"])
     else:
         df_in = df
         is_vectorized_call = isinstance(raw_value, (pd.Series, np.ndarray))
-        W_base = int(raw_value) if raw_value is not None else int(kwargs.get("base_window", _DEFAULT_CONFIG["slot15_history_base"]))
-        
-    cfg = _load_point_02_config(engine)
+        W_base = int(raw_value) if raw_value is not None else int(kwargs["base_window"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

@@ -19,29 +19,16 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_08")
 
-_DEFAULT_CONFIG = {
-    "W_anchor": 400,
-    "alpha": 0.5,
-    "W_min": 12,
-    "W_max": 168,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_08_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_08", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_adaptive_cycle_lookbacks(
     price_series: Union[pd.Series, np.ndarray],
-    W_anchor: int = _DEFAULT_CONFIG["W_anchor"],
-    alpha: float = _DEFAULT_CONFIG["alpha"],
-    W_min: int = _DEFAULT_CONFIG["W_min"],
-    W_max: int = _DEFAULT_CONFIG["W_max"]
+    W_anchor: int = None,
+    alpha: float = None,
+    W_min: int = None,
+    W_max: int = None
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes an array of dynamic integer window lengths targeting the dominant spectral cycle.
@@ -85,12 +72,12 @@ def compute_adaptive_cycle_lookbacks(
 
 
 def compute_point_08_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     Processes the entire DataFrame in a single, highly optimized rolling DFT pass.
@@ -100,8 +87,11 @@ def compute_point_08_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    cfg = _load_point_08_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_anchor_val = kwargs.get("W_anchor")

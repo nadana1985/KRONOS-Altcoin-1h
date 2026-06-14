@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_svd_bottleneck_compression
 
 _logger = logging.getLogger("kronos.bias_override.point_03")
 
-_DEFAULT_CONFIG = {
-    "n_components": 3,
-    "noise_std": 0.01,
-    "W": 100,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_03_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_03", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_orthogonal_bottleneck_compression(
@@ -95,12 +83,12 @@ def compute_orthogonal_bottleneck_compression(
 
 
 def compute_point_03_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Standardized entrypoint routing to SVD Bottleneck compression.
     
@@ -109,6 +97,10 @@ def compute_point_03_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     X = raw_value if raw_value is not None else kwargs.get("neural_vector", kwargs.get("X_matrix"))
     
     if X is None:
@@ -116,8 +108,6 @@ def compute_point_03_override(
         if engine is not None:
             return engine.apply_override(point_id="03", raw_value=fallback_empty, override_value=fallback_empty, df=df, symbol=symbol)
         return {"override": fallback_empty, "diagnostics": {"status": "empty_input"}}
-
-    cfg = _load_point_03_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
     
     rank = int(kwargs.get("target_rank", kwargs.get("target_components", kwargs.get("k", cfg["n_components"]))))

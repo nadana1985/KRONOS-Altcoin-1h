@@ -17,20 +17,8 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_11")
 
-_DEFAULT_CONFIG = {
-    "alpha_base": 0.1,
-    "W": 24,
-    "volume_col": "quote_asset_volume",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_11_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_11", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 @numba.njit(cache=True)
@@ -50,6 +38,8 @@ def _compute_vses_recursive(X: np.ndarray, alpha_t: np.ndarray) -> np.ndarray:
         S[0] = X[0]
         
     for t in range(1, N):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         a = alpha_t[t]
         x_val = X[t]
         
@@ -64,9 +54,9 @@ def _compute_vses_recursive(X: np.ndarray, alpha_t: np.ndarray) -> np.ndarray:
 def compute_volume_synchronized_exponential_smoothing(
     X: Union[pd.Series, np.ndarray],
     Q: Union[pd.Series, np.ndarray],
-    alpha_base: float = _DEFAULT_CONFIG["alpha_base"],
-    W: int = _DEFAULT_CONFIG["W"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    alpha_base: float = None,
+    W: int = None,
+    eps: float = None
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes a strictly causal, dynamic Volume-Synchronized Exponential Smoothing (VSES) filter.
@@ -103,12 +93,12 @@ def compute_volume_synchronized_exponential_smoothing(
 
 
 def compute_point_11_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Unified Point 11 override supporting:
     1. Standard target column smoothing: compute_point_11_override(df, target_column, ...)
@@ -119,9 +109,11 @@ def compute_point_11_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    
-    cfg = _load_point_11_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     a_base = kwargs.get("alpha_base", kwargs.get("raw_alpha"))

@@ -19,6 +19,8 @@ def _causal_dfa_vol_kernel(log_prices: np.ndarray, window_sizes: np.ndarray, sca
     out = np.full(n, np.nan, dtype=np.float64)
     
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = int(window_sizes[t])
         if w < 3:
             w = 50
@@ -77,10 +79,20 @@ def _causal_dfa_vol_kernel(log_prices: np.ndarray, window_sizes: np.ndarray, sca
         
     return out
 
-def compute_point_58_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_58_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes Detrended Fluctuation Analysis (DFA) Volatility Scaling dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="dfa_volatility_scaling")

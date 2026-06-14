@@ -28,6 +28,8 @@ def _causal_amihud_vol_kernel(returns: np.ndarray, volumes: np.ndarray, window_s
         amihud_inst[i] = abs(returns[i]) / v
 
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = int(window_sizes[t])
         start = max(1, t - w)
         end = t # CAUSALITY BARRIER: strictly < t
@@ -64,10 +66,20 @@ def _causal_amihud_vol_kernel(returns: np.ndarray, volumes: np.ndarray, window_s
         
     return out
 
-def compute_point_53_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_53_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes Amihud-Adjusted Realized Volatility dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="amihud_adjusted_realized_vol")

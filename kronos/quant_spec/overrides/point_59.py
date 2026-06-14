@@ -19,6 +19,8 @@ def _causal_hurst_adaptive_lambda(returns: np.ndarray, window_sizes: np.ndarray,
     out = np.full(n, np.nan, dtype=np.float64)
     
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = int(window_sizes[t])
         if w < 5:
             w = 50
@@ -76,10 +78,20 @@ def _causal_hurst_adaptive_lambda(returns: np.ndarray, window_sizes: np.ndarray,
         
     return out
 
-def compute_point_59_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_59_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Computes Hurst-Adaptive Volatility Memory half-life dynamically using a Numba JIT localized kernel.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="hurst_adaptive_memory")

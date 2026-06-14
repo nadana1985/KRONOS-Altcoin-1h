@@ -13,11 +13,6 @@ import numpy as np
 import pandas as pd
 import numba
 
-_DEFAULT_CONFIG = {
-    'omega': 1e-6,
-    'alpha': 0.05,
-    'beta': 0.90
-}
 
 @numba.njit
 def _causal_garch_kernel(returns_sq: np.ndarray, omega: np.ndarray, alpha: np.ndarray, beta: np.ndarray, initial_var: float) -> np.ndarray:
@@ -28,17 +23,29 @@ def _causal_garch_kernel(returns_sq: np.ndarray, omega: np.ndarray, alpha: np.nd
         sigma2[0] = initial_var
         
     for t in range(1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         # CAUSALITY BARRIER: sigma^2_t computed using only r_{t-1} and sigma^2_{t-1}
         sigma2[t] = omega[t] + alpha[t] * returns_sq[t-1] + beta[t] * sigma2[t-1]
         
     return np.sqrt(sigma2)
 
 
-def compute_point_51_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+def compute_point_51_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
     """
     Volatility Clustering Feedback Ignorance (Causal GARCH(1,1) Volatility Index).
     Computes a causal GARCH(1,1) volatility index recursively using Numba JIT.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     # 5. STRUCTURAL BOUNDARY: Fallback for empty or insufficient sequences
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="garch_vol")

@@ -18,24 +18,14 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_04")
 
-_DEFAULT_CONFIG = {
-    "W": 100,
-    "warmup_rank": 0.5
-}
 
 
-def _load_point_04_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_04", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_strict_rolling_percentile_rank(
     X: Union[pd.Series, np.ndarray],
     W: int,
-    warmup_rank: float = _DEFAULT_CONFIG["warmup_rank"],
+    warmup_rank: float = None,
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes a strictly causal rolling percentile rank.
@@ -74,12 +64,12 @@ def compute_strict_rolling_percentile_rank(
 
 
 def compute_point_04_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -88,8 +78,11 @@ def compute_point_04_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    cfg = _load_point_04_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
     window = int(kwargs.get("W", kwargs.get("window", cfg["W"])))
     warmup_rank = float(cfg["warmup_rank"])
