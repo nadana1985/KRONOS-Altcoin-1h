@@ -16,21 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_dft_dominant_cycle as util
 
 _logger = logging.getLogger("kronos.bias_override.point_39")
 
-_DEFAULT_CONFIG = {
-    "window": 288,
-    "min_freq": 3,
-    "min_data_density": 100,
-    "fallback_period": 24,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_39_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_39", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_dft_dominant_cycle(volume: pd.Series, cfg: dict) -> dict:
@@ -38,10 +25,10 @@ def compute_dft_dominant_cycle(volume: pd.Series, cfg: dict) -> dict:
     Exposes DFT Dominant Cycle Extraction (Point 39).
     """
     n = len(volume)
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_period = cfg.get("fallback_period", _DEFAULT_CONFIG["fallback_period"])
-    window = cfg.get("window", _DEFAULT_CONFIG["window"])
-    min_freq = cfg.get("min_freq", _DEFAULT_CONFIG["min_freq"])
+    min_density = kwargs["min_data_density"]
+    fallback_period = kwargs["fallback_period"]
+    window = kwargs["window"]
+    min_freq = kwargs["min_freq"]
 
     if n < min_density:
         return {"dominant_period": fallback_period, "quality_proxy": 0.5}
@@ -59,13 +46,12 @@ def compute_dft_dominant_cycle(volume: pd.Series, cfg: dict) -> dict:
 
 
 def compute_point_39_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    volume: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -74,14 +60,16 @@ def compute_point_39_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_period"])
+        raw_val = float(kwargs["fallback_period"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_period"])
-
-    cfg = _load_point_39_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_period"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

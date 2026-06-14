@@ -20,18 +20,8 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_19")
 
-_DEFAULT_CONFIG = {
-    "W": 100,
-    "epsilon": 1e-8
-}
 
 
-def _load_point_19_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_19", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_beta_cdf_wick_exhaustion(
@@ -39,8 +29,8 @@ def compute_beta_cdf_wick_exhaustion(
     high: Union[pd.Series, np.ndarray],
     low: Union[pd.Series, np.ndarray],
     close: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W: int = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes a dynamically adaptive Wick Prominence probability score natively.
@@ -104,12 +94,12 @@ def compute_beta_cdf_wick_exhaustion(
 
 
 def compute_point_19_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -118,8 +108,11 @@ def compute_point_19_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    cfg = _load_point_19_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_val = int(kwargs.get("W", cfg["W"]))

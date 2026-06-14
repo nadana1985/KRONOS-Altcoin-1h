@@ -16,28 +16,16 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_28")
 
-_DEFAULT_CONFIG = {
-    "W_anchor": 100,
-    "N_min": 24,
-    "N_max": 240,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_28_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_28", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_hurst_adaptive_lifespan(
     close: Union[pd.Series, np.ndarray],
-    W_anchor: int = _DEFAULT_CONFIG["W_anchor"],
-    N_min: int = _DEFAULT_CONFIG["N_min"],
-    N_max: int = _DEFAULT_CONFIG["N_max"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W_anchor: int = None,
+    N_min: int = None,
+    N_max: int = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes dynamic, non-linear integer limits extracting localized Hurst profile sequences natively.
@@ -87,16 +75,12 @@ def compute_hurst_adaptive_lifespan(
 
 
 def compute_point_28_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    W_anchor: Optional[int] = None,
-    N_min: Optional[int] = None,
-    N_max: Optional[int] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -105,14 +89,16 @@ def compute_point_28_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float((_DEFAULT_CONFIG["N_min"] + _DEFAULT_CONFIG["N_max"]) / 2)
+        raw_val = float((kwargs["N_min"] + kwargs["N_max"]) / 2)
     else:
         df_in = df
-        raw_val = raw_value if raw_value is not None else float((_DEFAULT_CONFIG["N_min"] + _DEFAULT_CONFIG["N_max"]) / 2)
-
-    cfg = _load_point_28_config(engine)
+        raw_val = raw_value if raw_value is not None else float((kwargs["N_min"] + kwargs["N_max"]) / 2)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_anchor = W_anchor if W_anchor is not None else int(cfg["W_anchor"])

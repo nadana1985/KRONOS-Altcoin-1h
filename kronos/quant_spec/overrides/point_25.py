@@ -16,27 +16,15 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_25")
 
-_DEFAULT_CONFIG = {
-    "lambda_base": 0.99,
-    "W": 24,
-    "entropy_col": "shannon_entropy",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_25_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_25", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_entropy_adaptive_memory_decay(
     entropy_series: Union[pd.Series, np.ndarray],
-    lambda_base: float = _DEFAULT_CONFIG["lambda_base"],
-    W: int = _DEFAULT_CONFIG["W"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    lambda_base: float = None,
+    W: int = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes an adaptive memory decay factor scaled strictly against order-flow entropy natively.
@@ -78,16 +66,12 @@ def compute_entropy_adaptive_memory_decay(
 
 
 def compute_point_25_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    entropy_col: Optional[str] = None,
-    lambda_base: Optional[float] = None,
-    W: Optional[int] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -96,14 +80,16 @@ def compute_point_25_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["lambda_base"])
+        raw_val = float(kwargs["lambda_base"])
     else:
         df_in = df
-        raw_val = raw_value if raw_value is not None else float(_DEFAULT_CONFIG["lambda_base"])
-
-    cfg = _load_point_25_config(engine)
+        raw_val = raw_value if raw_value is not None else float(kwargs["lambda_base"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     col_name = entropy_col if entropy_col is not None else cfg["entropy_col"]

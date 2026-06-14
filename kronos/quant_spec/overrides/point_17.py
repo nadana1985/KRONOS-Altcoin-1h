@@ -19,23 +19,14 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_17")
 
-_DEFAULT_CONFIG = {
-    "epsilon": 1e-12
-}
 
 
-def _load_point_17_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_17", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_corwin_schultz_spread(
     high: Union[pd.Series, np.ndarray],
     low: Union[pd.Series, np.ndarray],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    eps: float = None
 ) -> pd.Series:
     """
     Computes a continuous Corwin-Schultz (2012) implied spread natively across arrays.
@@ -91,12 +82,12 @@ def compute_corwin_schultz_spread(
 
 
 def compute_point_17_override(
-    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> Union[Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     Extracts explicit, mathematically exact implied frictions directly from exchange data streams.
@@ -106,8 +97,11 @@ def compute_point_17_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    cfg = _load_point_17_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
     eps = float(cfg["epsilon"])
 

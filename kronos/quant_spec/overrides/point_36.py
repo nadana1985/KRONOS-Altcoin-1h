@@ -15,31 +15,16 @@ from kronos.quant_spec.overrides.utils import compute_ou_stochastic_bridge
 
 _logger = logging.getLogger("kronos.bias_override.point_36")
 
-_DEFAULT_CONFIG = {
-    "theta": 0.15,
-    "sigma_scale": 1.0,
-    "min_periods": 20,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_36_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_36", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_point_36_override(
-    fill_raw: Optional[Union[pd.DataFrame, float]] = None,
-    close: Optional[pd.Series] = None,
-    gap_indices: Optional[List[Any]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    *args,
-    **kwargs
+    **kwargs: Any
 ) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
@@ -49,14 +34,16 @@ def compute_point_36_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(fill_raw, pd.DataFrame):
         df_in = fill_raw
         raw_val = 0.0
     else:
         df_in = df
         raw_val = fill_raw if fill_raw is not None else 0.0
-
-    cfg = _load_point_36_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     theta_val = float(cfg["theta"])

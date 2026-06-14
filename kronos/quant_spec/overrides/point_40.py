@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_intra_bar_volume_density a
 
 _logger = logging.getLogger("kronos.bias_override.point_40")
 
-_DEFAULT_CONFIG = {
-    "window": 50,
-    "min_data_density": 100,
-    "fallback_weight": 1.0,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_40_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_40", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_intra_bar_density(volume: pd.Series, time_elapsed_pct: pd.Series, cfg: dict) -> dict:
@@ -37,9 +25,9 @@ def compute_intra_bar_density(volume: pd.Series, time_elapsed_pct: pd.Series, cf
     Exposes Causal Intra-Bar Volume Density Weighting (Point 40).
     """
     n = min(len(volume), len(time_elapsed_pct))
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_weight = cfg.get("fallback_weight", _DEFAULT_CONFIG["fallback_weight"])
-    window = cfg.get("window", _DEFAULT_CONFIG["window"])
+    min_density = kwargs["min_data_density"]
+    fallback_weight = kwargs["fallback_weight"]
+    window = kwargs["window"]
 
     if n < min_density:
         return {"density_weight": fallback_weight, "quality_proxy": 0.5}
@@ -57,14 +45,12 @@ def compute_intra_bar_density(volume: pd.Series, time_elapsed_pct: pd.Series, cf
 
 
 def compute_point_40_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    volume: Optional[pd.Series] = None,
-    time_elapsed_pct: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -73,14 +59,16 @@ def compute_point_40_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_weight"])
+        raw_val = float(kwargs["fallback_weight"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_weight"])
-
-    cfg = _load_point_40_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_weight"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_variance_stabilized_range 
 
 _logger = logging.getLogger("kronos.bias_override.point_42")
 
-_DEFAULT_CONFIG = {
-    "window": 20,
-    "min_data_density": 100,
-    "fallback_norm_range": 1.0,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_42_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_42", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> dict:
@@ -37,9 +25,9 @@ def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> d
     Exposes Variance-Stabilized Normalized Range Estimator (Point 42).
     """
     n = min(len(high), len(low))
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_norm_range = cfg.get("fallback_norm_range", _DEFAULT_CONFIG["fallback_norm_range"])
-    window = cfg.get("window", _DEFAULT_CONFIG["window"])
+    min_density = kwargs["min_data_density"]
+    fallback_norm_range = kwargs["fallback_norm_range"]
+    window = kwargs["window"]
 
     if n < min_density:
         return {"normalized_range": fallback_norm_range, "quality_proxy": 0.5}
@@ -53,14 +41,12 @@ def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> d
 
 
 def compute_point_42_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    high: Optional[pd.Series] = None,
-    low: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -69,14 +55,16 @@ def compute_point_42_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_norm_range"])
+        raw_val = float(kwargs["fallback_norm_range"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_norm_range"])
-
-    cfg = _load_point_42_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_norm_range"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

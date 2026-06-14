@@ -33,19 +33,8 @@ DB4_H = np.array([
     -0.0074934070624003
 ])
 
-_DEFAULT_CONFIG = {
-    "levels": 3,
-    "target_col": "close",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_34_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_34", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 if NUMBA_AVAILABLE:
@@ -97,7 +86,7 @@ else:
 
 def compute_modwt_db4_trend_reconstruction(
     target_series: Union[pd.Series, np.ndarray],
-    levels: int = _DEFAULT_CONFIG["levels"]
+    levels: int = None
 ) -> pd.Series:
     """
     Computes a strictly causal low-frequency microstructural sequence via MODWT extraction organically.
@@ -122,15 +111,12 @@ def compute_modwt_db4_trend_reconstruction(
 
 
 def compute_point_34_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    target_col: Optional[str] = None,
-    levels: Optional[int] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -139,14 +125,16 @@ def compute_point_34_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.0
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.0
-
-    cfg = _load_point_34_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     col_name = target_col if target_col is not None else cfg["target_col"]

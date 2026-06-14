@@ -16,31 +16,18 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_21")
 
-_DEFAULT_CONFIG = {
-    "W": 24,
-    "volume_col": "quote_asset_volume",
-    "eps_scale": 1e-7,
-    "eps_min": 1e-12,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_21_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_21", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_amihud_illiquidity_proxy(
     open_price: Union[pd.Series, np.ndarray],
     close_price: Union[pd.Series, np.ndarray],
     quote_volume: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    eps_scale: float = _DEFAULT_CONFIG["eps_scale"],
-    eps_min: float = _DEFAULT_CONFIG["eps_min"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W: int = None,
+    eps_scale: float = None,
+    eps_min: float = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes a strictly causal, dynamic Amihud Illiquidity proxy scaling real-time price impact.
@@ -100,15 +87,12 @@ def compute_amihud_illiquidity_proxy(
 
 
 def compute_point_21_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    W: Optional[int] = None,
-    volume_col: Optional[str] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -117,14 +101,16 @@ def compute_point_21_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.0
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.0
-
-    cfg = _load_point_21_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_val = W if W is not None else int(cfg["W"])

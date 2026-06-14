@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_wavelet_decomposition as u
 
 _logger = logging.getLogger("kronos.bias_override.point_43")
 
-_DEFAULT_CONFIG = {
-    "levels": 3,
-    "min_data_density": 300,
-    "fallback_orthogonality": 0.5,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_43_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_43", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_wavelet_decomp(series: pd.Series, cfg: dict) -> dict:
@@ -37,9 +25,9 @@ def compute_wavelet_decomp(series: pd.Series, cfg: dict) -> dict:
     Exposes Multiresolution Wavelet Decomposition (Point 43).
     """
     n = len(series)
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_ortho = cfg.get("fallback_orthogonality", _DEFAULT_CONFIG["fallback_orthogonality"])
-    levels = cfg.get("levels", _DEFAULT_CONFIG["levels"])
+    min_density = kwargs["min_data_density"]
+    fallback_ortho = kwargs["fallback_orthogonality"]
+    levels = kwargs["levels"]
 
     if n < min_density:
         return {"energy_distribution": [1.0], "orthogonality_score": fallback_ortho, "quality_proxy": 0.5}
@@ -60,13 +48,12 @@ def compute_wavelet_decomp(series: pd.Series, cfg: dict) -> dict:
 
 
 def compute_point_43_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    series: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -75,14 +62,16 @@ def compute_point_43_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_orthogonality"])
+        raw_val = float(kwargs["fallback_orthogonality"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_orthogonality"])
-
-    cfg = _load_point_43_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_orthogonality"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

@@ -23,20 +23,8 @@ except ImportError:
     
 _logger = logging.getLogger("kronos.bias_override.point_31")
 
-_DEFAULT_CONFIG = {
-    "eps_scale": 1e-7,
-    "eps_min": 1e-12,
-    "target_feature_col": "close",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_31_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_31", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 if NUMBA_AVAILABLE:
@@ -105,8 +93,8 @@ else:
 
 def compute_adaptive_welford_z_score(
     feature_series: Union[pd.Series, np.ndarray],
-    eps_scale: float = _DEFAULT_CONFIG["eps_scale"],
-    eps_min: float = _DEFAULT_CONFIG["eps_min"]
+    eps_scale: float = None,
+    eps_min: float = None
 ) -> pd.Series:
     """
     Computes expanding Welford Z-scores natively mapping feature normalization flawlessly.
@@ -122,15 +110,12 @@ def compute_adaptive_welford_z_score(
 
 
 def compute_point_31_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    target_feature_col: Optional[str] = None,
-    eps_scale: Optional[float] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -139,14 +124,16 @@ def compute_point_31_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.0
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.0
-
-    cfg = _load_point_31_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     col_name = target_feature_col if target_feature_col is not None else cfg["target_feature_col"]

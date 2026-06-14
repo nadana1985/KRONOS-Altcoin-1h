@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_information_weighted_rolli
 
 _logger = logging.getLogger("kronos.bias_override.point_44")
 
-_DEFAULT_CONFIG = {
-    "window": 50,
-    "min_data_density": 150,
-    "fallback_weighted": 0.0,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_44_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_44", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_info_weighted_rolling(returns: pd.Series, entropy: pd.Series, cfg: dict) -> dict:
@@ -37,9 +25,9 @@ def compute_info_weighted_rolling(returns: pd.Series, entropy: pd.Series, cfg: d
     Exposes Information-Weighted Rolling Operators (Point 44).
     """
     n = min(len(returns), len(entropy))
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_weighted = cfg.get("fallback_weighted", _DEFAULT_CONFIG["fallback_weighted"])
-    window = cfg.get("window", _DEFAULT_CONFIG["window"])
+    min_density = kwargs["min_data_density"]
+    fallback_weighted = kwargs["fallback_weighted"]
+    window = kwargs["window"]
 
     if n < min_density:
         return {"weighted_value": fallback_weighted, "quality_proxy": 0.5}
@@ -53,14 +41,12 @@ def compute_info_weighted_rolling(returns: pd.Series, entropy: pd.Series, cfg: d
 
 
 def compute_point_44_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    returns: Optional[pd.Series] = None,
-    entropy: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -69,14 +55,16 @@ def compute_point_44_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_weighted"])
+        raw_val = float(kwargs["fallback_weighted"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_weighted"])
-
-    cfg = _load_point_44_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_weighted"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

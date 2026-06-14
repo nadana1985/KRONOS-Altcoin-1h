@@ -16,30 +16,17 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_30")
 
-_DEFAULT_CONFIG = {
-    "W": 100,
-    "min_samples": 5,
-    "eps_scale": 0.1,
-    "volume_col": "volume",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_30_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_30", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_hdbscan_liquidity_clusters(
     close: Union[pd.Series, np.ndarray],
     volume: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    min_samples: int = _DEFAULT_CONFIG["min_samples"],
-    eps_scale: float = _DEFAULT_CONFIG["eps_scale"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W: int = None,
+    min_samples: int = None,
+    eps_scale: float = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Extracts explicit unsupervised microstructural key levels natively out-of-sample.
@@ -106,17 +93,12 @@ def compute_hdbscan_liquidity_clusters(
 
 
 def compute_point_30_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    volume_col: Optional[str] = None,
-    W: Optional[int] = None,
-    min_samples: Optional[int] = None,
-    eps_scale: Optional[float] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -125,14 +107,16 @@ def compute_point_30_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.0
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.0
-
-    cfg = _load_point_30_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     vol_name = volume_col if volume_col is not None else cfg["volume_col"]

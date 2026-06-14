@@ -17,18 +17,8 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_35")
 
-_DEFAULT_CONFIG = {
-    "fallback_purge_ratio": 0.15,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_35_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_35", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 class PurgedEmbargoedTimeSeriesSplit:
@@ -97,15 +87,12 @@ def compute_purged_embargoed_mask(
 
 
 def compute_point_35_override(
-    raw_train_size: Optional[Union[pd.DataFrame, int]] = None,
-    event_index: Optional[int] = None,
-    horizon: Optional[int] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    *args,
-    **kwargs
-) -> Union[int, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -114,14 +101,16 @@ def compute_point_35_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_train_size, pd.DataFrame):
         df_in = raw_train_size
         raw_val = max(10, len(df_in) // 3)
     else:
         df_in = df
         raw_val = raw_train_size if raw_train_size is not None else max(10, len(df_in) // 3)
-
-    cfg = _load_point_35_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:

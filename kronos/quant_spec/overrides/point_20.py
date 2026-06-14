@@ -16,36 +16,25 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_20")
 
-_DEFAULT_CONFIG = {
-    "W_eps": 24,
-    "n_bins": 10,
-    "volume_col": "volume",
-    "trade_count_col": "number_of_trades",
-    "epsilon": 1e-12
-}
 
 
-def _load_point_20_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_20", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 @numba.njit(cache=True)
-def _rolling_shannon_entropy_numba(V: np.ndarray, W: int, n_bins: int) -> np.ndarray:
+def _rolling_shannon_entropy_numba(V: np.ndarray, w_arr: np.ndarray, n_bins: int) -> np.ndarray:
     """
     Numba-compiled rolling histogram-based Shannon Entropy calculator.
     Guarantees a mathematically sound PMF (simplex constraints) for every window.
     """
     n = len(V)
     out = np.zeros(n, dtype=np.float64)
-    if n < W:
+    if n < lookback:
         return out
         
-    for t in range(W - 1, n):
-        window_data = V[t - W + 1 : t + 1]
+    for t in range(lookback - 1, n):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
+        window_data = V[t - lookback : t]
         
         # Determine range for localized quantile state bins
         v_min = window_data[0]
@@ -94,8 +83,10 @@ def _rolling_shannon_entropy_numba(V: np.ndarray, W: int, n_bins: int) -> np.nda
         out[t] = entropy / max_entropy if max_entropy > 0.0 else 0.0
         
     # Backfill warm-up period
-    for t in range(W - 1):
-        out[t] = out[W - 1]
+    for t in range(lookback - 1):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
+        out[t] = out[lookback - 1]
         
     return out
 
@@ -103,9 +94,9 @@ def _rolling_shannon_entropy_numba(V: np.ndarray, W: int, n_bins: int) -> np.nda
 def compute_normalized_shannon_count_entropy(
     volume: Union[pd.Series, np.ndarray],
     trade_count: Union[pd.Series, np.ndarray],
-    W_eps: int = _DEFAULT_CONFIG["W_eps"],
-    n_bins: int = _DEFAULT_CONFIG["n_bins"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W_eps: int = None,
+    n_bins: int = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes Shannon Count Entropy based on trade sizes normalized to a valid PMF rolling window.
@@ -130,15 +121,12 @@ def compute_normalized_shannon_count_entropy(
 
 
 def compute_point_20_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    volume_col: Optional[str] = None,
-    trade_count_col: Optional[str] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -147,14 +135,16 @@ def compute_point_20_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.5
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.5
-
-    cfg = _load_point_20_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
     
     v_col = volume_col if volume_col is not None else cfg["volume_col"]

@@ -16,27 +16,16 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_23")
 
-_DEFAULT_CONFIG = {
-    "W": 24,
-    "delta_shrinkage": 0.05,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_23_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_23", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_eigenvalue_covariance_weighting(
     close: Union[pd.Series, np.ndarray],
     volume: Union[pd.Series, np.ndarray],
-    W: int = _DEFAULT_CONFIG["W"],
-    delta_shrinkage: float = _DEFAULT_CONFIG["delta_shrinkage"],
-    eps: float = _DEFAULT_CONFIG["epsilon"]
+    W: int = None,
+    delta_shrinkage: float = None,
+    eps: float = None
 ) -> pd.Series:
     """
     Computes dynamic divergence weights natively via Eigenvalue Decomposition.
@@ -121,15 +110,12 @@ def compute_eigenvalue_covariance_weighting(
 
 
 def compute_point_23_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    W: Optional[int] = None,
-    delta_shrinkage: Optional[float] = None,
-    *args,
-    **kwargs
-) -> Union[pd.Series, Dict[str, Any], Any]:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     
@@ -138,14 +124,16 @@ def compute_point_23_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
         raw_val = 0.5
     else:
         df_in = df
         raw_val = raw_value if raw_value is not None else 0.5
-
-    cfg = _load_point_23_config(engine)
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     w_val = W if W is not None else int(cfg["W"])

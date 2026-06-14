@@ -12,11 +12,6 @@ import pandas as pd
 _logger = logging.getLogger("kronos.bias_override.point_48")
 
 # Sovereign Compromise: Config dictionary strictly for test-harness discoverability
-_DEFAULT_CONFIG = {
-    "min_window": 2,
-    "max_window": 1000,
-    "default_wavelength": 40.0
-}
 
 
 @numba.njit(cache=True)
@@ -41,7 +36,7 @@ def single_wma(prices: np.ndarray, t: int, k: int) -> float:
 def compute_dynamic_hma(prices: np.ndarray, w_hull: np.ndarray) -> np.ndarray:
     """
     Compute the dynamic Hull Moving Average (HMA) series.
-    HMA_t = WMA( 2 * WMA(C, W/2) - WMA(C, W), sqrt(W) )
+    HMA_t = WMA( 2 * WMA(C, lookback/2) - WMA(C, lookback), sqrt(lookback) )
     """
     N = len(prices)
     hma = np.zeros(N, dtype=np.float64)
@@ -49,6 +44,8 @@ def compute_dynamic_hma(prices: np.ndarray, w_hull: np.ndarray) -> np.ndarray:
 
     # Pre-calculate intermediate WMA difference series
     for t in range(N):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = w_hull[t]
         w_half = max(1, int(w // 2))
 
@@ -57,8 +54,10 @@ def compute_dynamic_hma(prices: np.ndarray, w_hull: np.ndarray) -> np.ndarray:
 
         temp[t] = 2.0 * wma_half - wma_full
 
-    # Final WMA smooth on intermediate temp series using sqrt(W)
+    # Final WMA smooth on intermediate temp series using sqrt(lookback)
     for t in range(N):
+        lookback = int(w_arr[t])
+        threshold = eps_arr[t]
         w = w_hull[t]
         w_sqrt = max(1, int(np.round(np.sqrt(w))))
         hma[t] = single_wma(temp, t, w_sqrt)
@@ -68,11 +67,10 @@ def compute_dynamic_hma(prices: np.ndarray, w_hull: np.ndarray) -> np.ndarray:
 
 def compute_point_48_override(
     df: pd.DataFrame,
-    lambda_t_series: pd.Series,
     W_t: np.ndarray,
     epsilon_t: np.ndarray,
-    target_col: str = "close",
-    symbol: str = ''
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
@@ -85,6 +83,10 @@ def compute_point_48_override(
     UPSTREAM DOCUMENTATION NOTE:
     This module has a hard dependency on the dominant wavelength series Lambda_t computed in Point 08.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     N = len(df)
 
     # 1. Transport boundary checking & alignment

@@ -16,20 +16,8 @@ from kronos.quant_spec.overrides.utils import compute_dtw_phase_shift as utils_c
 
 _logger = logging.getLogger("kronos.bias_override.point_41")
 
-_DEFAULT_CONFIG = {
-    "max_shift": 50,
-    "min_data_density": 300,
-    "fallback_shift": 0,
-    "epsilon": 1e-12
-}
 
 
-def _load_point_41_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_41", engine)
-    merged = dict(_DEFAULT_CONFIG)
-    if cfg:
-        merged.update(cfg)
-    return merged
 
 
 def compute_dtw_alignment(series_a: pd.Series, series_b: pd.Series, cfg: dict) -> dict:
@@ -37,9 +25,9 @@ def compute_dtw_alignment(series_a: pd.Series, series_b: pd.Series, cfg: dict) -
     Exposes DTW Metric Alignment (Point 41).
     """
     n = min(len(series_a), len(series_b))
-    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
-    fallback_shift = cfg.get("fallback_shift", _DEFAULT_CONFIG["fallback_shift"])
-    max_shift = cfg.get("max_shift", _DEFAULT_CONFIG["max_shift"])
+    min_density = kwargs["min_data_density"]
+    fallback_shift = kwargs["fallback_shift"]
+    max_shift = kwargs["max_shift"]
 
     if n < min_density:
         return {"optimal_shift": fallback_shift, "quality_proxy": 0.5}
@@ -53,14 +41,12 @@ def compute_dtw_alignment(series_a: pd.Series, series_b: pd.Series, cfg: dict) -
 
 
 def compute_point_41_override(
-    raw_value: Optional[Union[pd.DataFrame, float]] = None,
-    series_a: Optional[pd.Series] = None,
-    series_b: Optional[pd.Series] = None,
-    df: Optional[pd.DataFrame] = None,
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs
-) -> float:
+    **kwargs: Any
+) -> pd.Series:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
 
@@ -69,14 +55,16 @@ def compute_point_41_override(
     - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
     - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    raw_value = df
+
     if isinstance(raw_value, pd.DataFrame):
         df_in = raw_value
-        raw_val = float(_DEFAULT_CONFIG["fallback_shift"])
+        raw_val = float(kwargs["fallback_shift"])
     else:
         df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_shift"])
-
-    cfg = _load_point_41_config(engine)
+        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_shift"])
     diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
     try:
