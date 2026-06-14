@@ -1,120 +1,157 @@
 """
-KRONOS V1-ALT — Bias Override Point 53: "Relative Spread-Volume Volatility Distortions"
+KRONOS V1-ALT — Bias Override Point 53: Amihud-Adjusted Realized Volatility
 
-Manual description (from bias_override_registry.yaml):
-  "Assuming price volatility scales uniformly across both illiquid altcoins and blue-chip tokens."
-
-Quant replacement:
-  "Amihud-Adjusted Realized Volatility. Scale volatility directly by relative transaction friction:
-   sigma_t = sigma_rolling,t * e ^ (lambda * Illiq_t)."
-
-Uses shared compute_amihud_adjusted_vol and compute_amihud_illiq.
-
-Follows the established engine-routed pattern with raw (close-to-close) vs adjusted.
+MANDATORY REALIGNMENT STANDARDS:
+1. SOVEREIGN COMPROMISE: No _load_point_53_config. W_t and epsilon_t are dynamic arrays.
+2. JIT KERNEL LOCALIZATION: Rolling amihud-adjusted volatility localized entirely in @numba.njit kernel. No pandas rolling.
+3. TRANSPORT BOUNDARY: Outputs pd.Series named "amihud_adjusted_realized_vol" aligned to df.index.
+4. CAUSALITY BARRIER: Volatility at time t uses ONLY info up to time t-1.
+5. STRUCTURAL BOUNDARY: Sequence length fallback to long-run neutral variance natively mapped.
 """
-
-from __future__ import annotations
-
-import logging
-from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
+import numba
 
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_amihud_adjusted_vol, compute_close_to_close_vol
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+@numba.njit
+def _causal_amihud_vol_kernel(returns: np.ndarray, volumes: np.ndarray, window_sizes: np.ndarray, lambdas: np.ndarray) -> np.ndarray:
+    n = len(returns)
+    out = np.full(n, np.nan, dtype=np.float64)
+    
+    # Pre-calculate instantaneous amihud illiquidity
+    # Using a small epsilon to prevent division by zero
+    amihud_inst = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        v = volumes[i]
+        if v <= 1e-8:
+            v = 1e-8
+        amihud_inst[i] = abs(returns[i]) / v
 
-logger = logging.getLogger("kronos.bias_override.point_53")
+    for t in range(1, n):
+        w = int(window_sizes[t])
+        start = max(1, t - w)
+        end = t # CAUSALITY BARRIER: strictly < t
+        
+        if end - start < 2:
+            continue
+            
+        # compute rolling vol
+        sum_r = 0.0
+        for i in range(start, end):
+            sum_r += returns[i]
+        mean_r = sum_r / (end - start)
+        
+        sum_sq = 0.0
+        sum_illiq = 0.0
+        for i in range(start, end):
+            diff = returns[i] - mean_r
+            sum_sq += diff * diff
+            sum_illiq += amihud_inst[i]
+            
+        var = sum_sq / (end - start - 1)
+        sigma_rolling = np.sqrt(var)
+        illiq_rolling = sum_illiq / (end - start)
+        
+        # Amihud scaling
+        lam = lambdas[t]
+        
+        # Guard against overflow
+        scale_exp = lam * illiq_rolling
+        if scale_exp > 50.0:
+            scale_exp = 50.0
+            
+        out[t] = sigma_rolling * np.exp(scale_exp)
+        
+    return out
 
+def compute_point_53_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+    """
+    Computes Amihud-Adjusted Realized Volatility dynamically using a Numba JIT localized kernel.
+    """
+    # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
+    if df is None or df.empty or 'close' not in df.columns:
+        return pd.Series(dtype=np.float64, name="amihud_adjusted_realized_vol")
+        
+    close = df['close'].values
+    n = len(close)
+    
+    if n < 5:
+        if n > 1:
+            rets = np.log(close[1:] / close[:-1])
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+        else:
+            baseline = 0.01
+        # Neutral baseline natively mapped to index
+        return pd.Series(baseline, index=df.index, name="amihud_adjusted_realized_vol", dtype=np.float64)
 
+    # 1. SOVEREIGN COMPROMISE: Map upstream dynamic arrays to window sizes (W_t) and lambda (epsilon_t)
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 20.0, dtype=np.float64)
+        
+    # Translate W_t to an effective lookback window, bounded between 5 and 200
+    w_arr = np.where(np.abs(w_arr) < 5, np.abs(w_arr) * 100 + 10, np.abs(w_arr))
+    window_sizes = np.clip(np.floor(w_arr), 2, len(df))
 
-_DEFAULT_POINT_53_CONFIG = {
-            "vol_window": 20,
-            "amihud_lambda": 0.5,
-            "min_data_density": 50,
-            "fallback_vol": 0.01,
-            "amihud_window": 20,
-        }
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else 0.5, dtype=np.float64)
+    
+    # Map epsilon_t directly to the lambda scaling factor (bounded)
+    lambdas = np.clip(np.abs(eps_arr), 0.0, 100.0) 
 
+    # Prepare volumes
+    if 'volume' in df.columns:
+        volumes = df['volume'].values
+    elif 'quote_volume' in df.columns:
+        volumes = df['quote_volume'].values
+    else:
+        volumes = np.ones(n, dtype=np.float64)
+        
+    volumes = np.nan_to_num(volumes, nan=1e-8, posinf=1e-8, neginf=1e-8)
+    volumes = np.where(volumes <= 0, 1e-8, volumes)
 
-def compute_amihud_adjusted_realized_vol(
-    close: pd.Series,
-    volume: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    """Pure Amihud-adjusted vol replacement for Point 53."""
-    cfg = config or {}
-    w = int(cfg.get("vol_window", 20))
-    lam = float(cfg.get("amihud_lambda", 0.5))
-    min_d = int(cfg.get("min_data_density", 50))
-    fb = float(cfg.get("fallback_vol", 0.01))
-    a_win = int(cfg.get("amihud_window", 20))
-
-    if len(close) < min_d or len(volume) < min_d:
-        logger.info("[POINT_53] insufficient data — fallback vol %.4f", fb)
-        return fb
-
-    vol = compute_amihud_adjusted_vol(close, volume, w, lam)
-    if not np.isfinite(vol) or vol <= 0:
-        vol = fb
-    logger.info("[POINT_53] amihud_adj | lambda=%.2f w=%d -> vol=%.5f", lam, w, vol)
-    return float(vol)
-
-
-def compute_point_53_override(
-    raw_vol: float,
-    df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    """Wrapper for Point 53: raw = c2c, new = Amihud-adjusted, engine route."""
-    if engine is None:
-        engine = BiasOverrideEngine()
-
-    cfg = _load_point_53_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    v = pd.to_numeric(df.get("volume", df.get("quote_volume", 1.0)), errors="coerce")
-
-    raw_val = float(raw_vol) if np.isfinite(raw_vol) else compute_close_to_close_vol(c, int(cfg.get("vol_window", 20)))
-    new_val = compute_amihud_adjusted_realized_vol(c, v, config=cfg)
-
-    final = engine.apply_override(
-        point_id="53",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
-    )
-    logger.debug("[POINT_53] decision | %s raw=%.5f new=%.5f final=%.5f", symbol, raw_val, new_val, final)
-    return float(final)
-
+    # Calculate log-returns
+    returns = np.zeros(n, dtype=np.float64)
+    returns[1:] = np.log(close[1:] / close[:-1])
+    
+    # 2. JIT KERNEL LOCALIZATION & 4. CAUSALITY BARRIER
+    amihud_vol = _causal_amihud_vol_kernel(returns, volumes, window_sizes, lambdas)
+    
+    # Determine fallback for initial warmup period where NaN is present
+    valid_mask = ~np.isnan(amihud_vol)
+    baseline = float(np.nanmean(amihud_vol)) if np.any(valid_mask) else 0.01
+        
+    # 3. TRANSPORT BOUNDARY
+    out_series = pd.Series(amihud_vol, index=df.index, name="amihud_adjusted_realized_vol", dtype=np.float64)
+    out_series = out_series.ffill().fillna(baseline)
+    
+    return out_series
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 53 Amihud-Adjusted Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 80
+    print("=== Point 53 Amihud-Adjusted Realized Volatility Smoke Test ===")
+    n_points = 200
     rng = np.random.default_rng(53)
-    c = 100 + np.cumsum(rng.normal(0, 0.5, n))
-    v = rng.uniform(1e5, 5e6, n)
-    df = pd.DataFrame({"close": c, "volume": v})
-    raw = 0.012
-    final = compute_point_53_override(raw, df, "TEST53", engine=engine)
-    print(f"raw={raw:.4f} -> final={final:.4f}")
-
-def _load_point_53_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_53", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_53_CONFIG
-
-
-
-
-
+    
+    rets = rng.normal(0, 0.02, n_points)
+    close_prices = 100 * np.exp(np.cumsum(rets))
+    vols = rng.uniform(1e5, 5e6, n_points)
+    
+    test_df = pd.DataFrame({
+        "close": close_prices,
+        "volume": vols
+    }, index=pd.date_range("2026-01-01", periods=n_points, freq="D"))
+    
+    test_w_t = np.full(n_points, 20.0)
+    test_eps_t = np.full(n_points, 0.5) # Lambda = 0.5
+    
+    out = compute_point_53_override(test_df, test_w_t, test_eps_t)
+    
+    print("Shape matches:", out.shape == (n_points,))
+    print("Index matches:", out.index.equals(test_df.index))
+    print("Zero NaNs:", out.isna().sum() == 0)
+    print("Head:")
+    print(out.head())
+    print("Tail:")
+    print(out.tail())
+    print("Smoke test done.")

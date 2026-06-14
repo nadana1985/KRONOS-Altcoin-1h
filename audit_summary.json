@@ -1,0 +1,4659 @@
+{
+  "point_01": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULTS",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_vectorized_quantile_veto",
+        51,
+        0.65
+      ],
+      [
+        "compute_point_01_override",
+        105,
+        0.3
+      ],
+      [
+        "compute_point_01_override",
+        106,
+        20
+      ],
+      [
+        "compute_point_01_override",
+        104,
+        100
+      ],
+      [
+        "compute_point_01_override",
+        137,
+        100
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "_load_config": [
+        "engine"
+      ],
+      "compute_vectorized_quantile_veto": [
+        "slot_15",
+        "W"
+      ],
+      "compute_point_01_override": [
+        "slot_15",
+        "W",
+        "current_slot15",
+        "df",
+        "symbol",
+        "neural",
+        "engine",
+        "lookback"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 138
+  },
+  "point_02": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_compute_relative_volatility",
+        40,
+        100
+      ],
+      [
+        "_compute_relative_volatility",
+        45,
+        20
+      ],
+      [
+        "_compute_relative_volatility",
+        46,
+        100
+      ],
+      [
+        "get_volatility_scaled_window",
+        59,
+        20
+      ],
+      [
+        "get_volatility_scaled_window",
+        59,
+        500
+      ],
+      [
+        "get_slot15_history_lookback",
+        64,
+        100
+      ],
+      [
+        "get_vpin_lookback",
+        69,
+        100
+      ],
+      [
+        "get_ofi_lookback",
+        74,
+        50
+      ],
+      [
+        "compute_dynamic_lookback_windows",
+        79,
+        168
+      ],
+      [
+        "compute_dynamic_lookback_windows",
+        81,
+        24
+      ],
+      [
+        "compute_dynamic_lookback_windows",
+        82,
+        168
+      ],
+      [
+        "compute_dynamic_lookback_windows",
+        83,
+        24
+      ],
+      [
+        "compute_dynamic_lookback_windows",
+        84,
+        336
+      ],
+      [
+        "compute_point_02_override",
+        136,
+        168
+      ],
+      [
+        "compute_point_02_override",
+        174,
+        100
+      ],
+      [
+        "compute_point_02_override",
+        203,
+        100
+      ],
+      [
+        "compute_point_02_override",
+        148,
+        24
+      ],
+      [
+        "compute_point_02_override",
+        149,
+        168
+      ],
+      [
+        "compute_point_02_override",
+        150,
+        24
+      ],
+      [
+        "compute_point_02_override",
+        151,
+        336
+      ],
+      [
+        "compute_point_02_override",
+        186,
+        20
+      ],
+      [
+        "compute_point_02_override",
+        187,
+        500
+      ]
+    ],
+    "imported_utils": [
+      "compute_volatility_scaled_window"
+    ],
+    "signatures": {
+      "_load_point_02_config": [
+        "engine"
+      ],
+      "_compute_relative_volatility": [
+        "df",
+        "cfg"
+      ],
+      "get_volatility_scaled_window": [
+        "base_window",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "get_slot15_history_lookback": [
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "get_vpin_lookback": [
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "get_ofi_lookback": [
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "compute_dynamic_lookback_windows": [
+        "close",
+        "W_base",
+        "gamma",
+        "short_window",
+        "long_window",
+        "W_min",
+        "W_max"
+      ],
+      "compute_point_02_override": [
+        "current_window",
+        "base_window",
+        "rel_volatility",
+        "gamma",
+        "engine",
+        "df",
+        "symbol"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 203
+  },
+  "point_03": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_orthogonal_bottleneck_compression",
+        33,
+        100
+      ],
+      [
+        "compute_point_03_override",
+        100,
+        100
+      ],
+      [
+        "compute_point_03_override",
+        124,
+        0.01
+      ]
+    ],
+    "imported_utils": [
+      "compute_svd_bottleneck_compression"
+    ],
+    "signatures": {
+      "_load_point_03_config": [
+        "engine"
+      ],
+      "compute_orthogonal_bottleneck_compression": [
+        "X",
+        "W",
+        "k"
+      ],
+      "compute_point_03_override": [
+        "neural_vector",
+        "target_rank",
+        "engine",
+        "df",
+        "symbol",
+        "X_matrix",
+        "W",
+        "k"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 139
+  },
+  "point_04": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_strict_rolling_percentile_rank",
+        22,
+        100
+      ],
+      [
+        "compute_point_04_override",
+        105,
+        100
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_strict_rolling_percentile_rank": [
+        "X",
+        "W"
+      ],
+      "compute_point_04_override": [
+        "df",
+        "target_column",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 123
+  },
+  "point_05": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_volume_density_windows",
+        23,
+        168
+      ],
+      [
+        "compute_dynamic_volume_density_windows",
+        25,
+        72
+      ],
+      [
+        "compute_dynamic_volume_density_windows",
+        27,
+        24
+      ],
+      [
+        "compute_point_05_override",
+        122,
+        168
+      ],
+      [
+        "compute_point_05_override",
+        124,
+        72
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_dynamic_volume_density_windows": [
+        "Q",
+        "M",
+        "W_min",
+        "W_max",
+        "target_multiplier",
+        "fallback_window"
+      ],
+      "compute_point_05_override": [
+        "df",
+        "W_base",
+        "W_min",
+        "W_max",
+        "target_multiplier",
+        "engine",
+        "symbol",
+        "volume_col"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 151
+  },
+  "point_06": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_continuous_amihud_decay",
+        22,
+        24
+      ],
+      [
+        "compute_continuous_amihud_decay",
+        24,
+        0.1
+      ],
+      [
+        "compute_point_06_override",
+        73,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_continuous_amihud_decay": [
+        "close",
+        "open_price",
+        "quote_volume",
+        "W",
+        "lambda_decay",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_06_override": [
+        "raw_weight",
+        "df",
+        "symbol",
+        "engine",
+        "W",
+        "lambda_decay"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 137
+  },
+  "point_07": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_evolved_parsimonious_polynomial",
+        23,
+        100
+      ],
+      [
+        "compute_evolved_parsimonious_polynomial",
+        25,
+        0.05
+      ],
+      [
+        "compute_evolved_parsimonious_polynomial",
+        114,
+        1e-08
+      ],
+      [
+        "compute_point_07_override",
+        173,
+        100
+      ],
+      [
+        "compute_point_07_override",
+        175,
+        0.05
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_evolved_parsimonious_polynomial": [
+        "X",
+        "Y",
+        "W",
+        "max_degree",
+        "alpha"
+      ],
+      "compute_point_07_override": [
+        "df",
+        "target_columns",
+        "forward_return_col",
+        "W",
+        "max_degree",
+        "alpha",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 206
+  },
+  "point_08": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_adaptive_cycle_lookbacks",
+        23,
+        400
+      ],
+      [
+        "compute_adaptive_cycle_lookbacks",
+        25,
+        12
+      ],
+      [
+        "compute_adaptive_cycle_lookbacks",
+        26,
+        168
+      ],
+      [
+        "compute_point_08_override",
+        120,
+        400
+      ],
+      [
+        "compute_point_08_override",
+        122,
+        12
+      ],
+      [
+        "compute_point_08_override",
+        123,
+        168
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_adaptive_cycle_lookbacks": [
+        "price_series",
+        "W_anchor",
+        "alpha",
+        "W_min",
+        "W_max"
+      ],
+      "compute_point_08_override": [
+        "df",
+        "W_anchor",
+        "alpha",
+        "W_min",
+        "W_max",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 145
+  },
+  "point_09": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_atr_bandwidths",
+        25,
+        24
+      ],
+      [
+        "compute_dynamic_atr_bandwidths",
+        26,
+        0.25
+      ],
+      [
+        "compute_point_09_override",
+        112,
+        24
+      ],
+      [
+        "compute_point_09_override",
+        113,
+        0.25
+      ],
+      [
+        "compute_point_09_override",
+        139,
+        0.005
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_dynamic_atr_bandwidths": [
+        "high",
+        "low",
+        "close",
+        "W",
+        "kappa"
+      ],
+      "compute_point_09_override": [
+        "df",
+        "W",
+        "kappa",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 139
+  },
+  "point_10": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_systemic_timestamp_latency_truncation",
+        25,
+        5000.0
+      ],
+      [
+        "compute_systemic_timestamp_latency_truncation",
+        57,
+        1000.0
+      ],
+      [
+        "compute_point_10_override",
+        68,
+        5000.0
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_systemic_timestamp_latency_truncation": [
+        "CT",
+        "system_time_ms",
+        "tau_measured_latency"
+      ],
+      "compute_point_10_override": [
+        "df",
+        "tau_measured_latency",
+        "system_time_ms",
+        "timestamp_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 97
+  },
+  "point_100": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_100_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_adaptive_position_size",
+        87,
+        0.01
+      ],
+      [
+        "compute_adaptive_position_size",
+        94,
+        0.001
+      ],
+      [
+        "compute_adaptive_position_size",
+        63,
+        0.02
+      ],
+      [
+        "compute_adaptive_position_size",
+        64,
+        20
+      ],
+      [
+        "compute_adaptive_position_size",
+        66,
+        0.1
+      ],
+      [
+        "compute_adaptive_position_size",
+        67,
+        100.0
+      ],
+      [
+        "compute_adaptive_position_size",
+        68,
+        100000.0
+      ],
+      [
+        "compute_adaptive_position_size",
+        69,
+        20
+      ],
+      [
+        "compute_adaptive_position_size",
+        70,
+        0.02
+      ],
+      [
+        "compute_adaptive_position_size",
+        73,
+        100
+      ],
+      [
+        "compute_point_100_override",
+        123,
+        1000000.0
+      ],
+      [
+        "compute_point_100_override",
+        140,
+        100000.0
+      ],
+      [
+        "compute_point_100_override",
+        140,
+        0.02
+      ]
+    ],
+    "imported_utils": [
+      "compute_impact_aware_position_size",
+      "compute_close_to_close_vol",
+      "compute_corwin_schultz_spread"
+    ],
+    "signatures": {
+      "compute_adaptive_position_size": [
+        "volume_usd",
+        "high",
+        "low",
+        "close",
+        "config"
+      ],
+      "compute_point_100_override": [
+        "raw_size",
+        "df",
+        "symbol",
+        "volume_usd",
+        "engine"
+      ],
+      "_load_point_100_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 196
+  },
+  "point_11": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_volume_synchronized_exponential_smoothing",
+        52,
+        0.1
+      ],
+      [
+        "compute_volume_synchronized_exponential_smoothing",
+        53,
+        24
+      ],
+      [
+        "compute_point_11_override",
+        95,
+        0.1
+      ],
+      [
+        "compute_point_11_override",
+        96,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "_compute_vses_recursive": [
+        "X",
+        "alpha_t"
+      ],
+      "compute_volume_synchronized_exponential_smoothing": [
+        "X",
+        "Q",
+        "alpha_base",
+        "W"
+      ],
+      "compute_point_11_override": [
+        "raw_alpha",
+        "df",
+        "symbol",
+        "engine",
+        "target_column",
+        "alpha_base",
+        "W",
+        "volume_col"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 180
+  },
+  "point_12": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_continuous_volatility_z_scores",
+        23,
+        12
+      ],
+      [
+        "compute_continuous_volatility_z_scores",
+        24,
+        72
+      ],
+      [
+        "compute_continuous_volatility_z_scores",
+        25,
+        168
+      ],
+      [
+        "compute_point_12_override",
+        124,
+        12
+      ],
+      [
+        "compute_point_12_override",
+        125,
+        72
+      ],
+      [
+        "compute_point_12_override",
+        126,
+        168
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_continuous_volatility_z_scores": [
+        "close",
+        "W_short",
+        "W_long",
+        "W_anchor"
+      ],
+      "compute_point_12_override": [
+        "df",
+        "W_short",
+        "W_long",
+        "W_anchor",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 147
+  },
+  "point_13": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_trade_intensity_weighted_imbalance",
+        24,
+        24
+      ],
+      [
+        "compute_trade_intensity_weighted_imbalance",
+        25,
+        0.1
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_trade_intensity_weighted_imbalance": [
+        "volume",
+        "taker_buy_volume",
+        "trade_count",
+        "W_eps",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_13_override": [
+        "df",
+        "volume_col",
+        "taker_buy_vol_col",
+        "trade_count_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 127
+  },
+  "point_14": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_precision_epsilon",
+        23,
+        24
+      ],
+      [
+        "compute_point_14_override",
+        97,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_dynamic_precision_epsilon": [
+        "X",
+        "W",
+        "scale_factor",
+        "absolute_min_floor"
+      ],
+      "compute_point_14_override": [
+        "df",
+        "target_column",
+        "W",
+        "scale_factor",
+        "absolute_min_floor",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 120
+  },
+  "point_15": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_skewness_weighted_asymmetric_barriers",
+        20,
+        100
+      ],
+      [
+        "compute_skewness_weighted_asymmetric_barriers",
+        52,
+        0.1
+      ],
+      [
+        "compute_point_15_override",
+        70,
+        100
+      ],
+      [
+        "compute_point_15_override",
+        91,
+        0.02
+      ],
+      [
+        "compute_point_15_override",
+        93,
+        0.02
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_skewness_weighted_asymmetric_barriers": [
+        "close",
+        "W",
+        "phi"
+      ],
+      "compute_point_15_override": [
+        "raw_barrier",
+        "df",
+        "symbol",
+        "engine",
+        "W",
+        "phi"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 141
+  },
+  "point_16": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_gaussian_kde_volume_profile",
+        25,
+        100
+      ],
+      [
+        "compute_gaussian_kde_volume_profile",
+        26,
+        0.05
+      ],
+      [
+        "compute_gaussian_kde_volume_profile",
+        76,
+        1e-08
+      ],
+      [
+        "compute_point_16_override",
+        112,
+        100
+      ],
+      [
+        "compute_point_16_override",
+        113,
+        0.05
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_gaussian_kde_volume_profile": [
+        "close",
+        "volume",
+        "P_target",
+        "N",
+        "h"
+      ],
+      "compute_point_16_override": [
+        "df",
+        "N_lookback",
+        "bandwidth_h",
+        "volume_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 138
+  },
+  "point_17": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [],
+    "signatures": {
+      "compute_corwin_schultz_spread": [
+        "high",
+        "low"
+      ],
+      "compute_point_17_override": [
+        "df",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 137
+  },
+  "point_18": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_logarithmic_volume_z_score",
+        23,
+        100
+      ],
+      [
+        "compute_point_18_override",
+        101,
+        100
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_logarithmic_volume_z_score": [
+        "quote_volume",
+        "W"
+      ],
+      "compute_point_18_override": [
+        "df",
+        "W",
+        "volume_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 123
+  },
+  "point_19": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        26,
+        100
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        27,
+        1e-08
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        93,
+        12.0
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        102,
+        0.0001
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        104,
+        1e-08
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        102,
+        0.0001
+      ],
+      [
+        "compute_beta_cdf_wick_exhaustion",
+        104,
+        1e-08
+      ],
+      [
+        "compute_point_19_override",
+        130,
+        100
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_beta_cdf_wick_exhaustion": [
+        "open_price",
+        "high",
+        "low",
+        "close",
+        "W",
+        "eps"
+      ],
+      "compute_point_19_override": [
+        "df",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 155
+  },
+  "point_20": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_normalized_shannon_count_entropy",
+        89,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "_rolling_shannon_entropy_numba": [
+        "V",
+        "W",
+        "n_bins"
+      ],
+      "compute_normalized_shannon_count_entropy": [
+        "volume",
+        "trade_count",
+        "W_eps",
+        "n_bins"
+      ],
+      "compute_point_20_override": [
+        "df",
+        "volume_col",
+        "trade_count_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 149
+  },
+  "point_21": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_amihud_illiquidity_proxy",
+        24,
+        24
+      ],
+      [
+        "compute_point_21_override",
+        124,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_amihud_illiquidity_proxy": [
+        "open_price",
+        "close_price",
+        "quote_volume",
+        "W",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_21_override": [
+        "df",
+        "W",
+        "volume_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 150
+  },
+  "point_22": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_directional_delta_absorption",
+        27,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_directional_delta_absorption": [
+        "high",
+        "low",
+        "close",
+        "volume",
+        "taker_buy_volume",
+        "W_eps",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_22_override": [
+        "df",
+        "volume_col",
+        "taker_buy_vol_col",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 150
+  },
+  "point_23": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_eigenvalue_covariance_weighting",
+        24,
+        24
+      ],
+      [
+        "compute_eigenvalue_covariance_weighting",
+        25,
+        0.05
+      ],
+      [
+        "compute_point_23_override",
+        155,
+        24
+      ],
+      [
+        "compute_point_23_override",
+        156,
+        0.05
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_eigenvalue_covariance_weighting": [
+        "close",
+        "volume",
+        "W",
+        "delta_shrinkage"
+      ],
+      "compute_point_23_override": [
+        "df",
+        "W",
+        "delta_shrinkage",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 180
+  },
+  "point_24": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_fractionally_differenced_ofi",
+        23,
+        0.45
+      ],
+      [
+        "compute_fractionally_differenced_ofi",
+        24,
+        50
+      ],
+      [
+        "compute_point_24_override",
+        98,
+        0.45
+      ],
+      [
+        "compute_point_24_override",
+        99,
+        50
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_fractionally_differenced_ofi": [
+        "ofi_series",
+        "d",
+        "W_expansion"
+      ],
+      "compute_point_24_override": [
+        "df",
+        "ofi_col",
+        "d",
+        "W_expansion",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 128
+  },
+  "point_25": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_entropy_adaptive_memory_decay",
+        23,
+        0.99
+      ],
+      [
+        "compute_entropy_adaptive_memory_decay",
+        24,
+        24
+      ],
+      [
+        "compute_point_25_override",
+        104,
+        0.99
+      ],
+      [
+        "compute_point_25_override",
+        105,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_entropy_adaptive_memory_decay": [
+        "entropy_series",
+        "lambda_base",
+        "W"
+      ],
+      "compute_point_25_override": [
+        "df",
+        "entropy_col",
+        "lambda_base",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 134
+  },
+  "point_26": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_cauchy_proximity_kernel",
+        26,
+        24
+      ],
+      [
+        "compute_point_26_override",
+        126,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_cauchy_proximity_kernel": [
+        "high",
+        "low",
+        "close",
+        "key_level",
+        "W",
+        "kappa",
+        "gamma_min"
+      ],
+      "compute_point_26_override": [
+        "df",
+        "key_level_col",
+        "W",
+        "kappa",
+        "gamma_min",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 155
+  },
+  "point_27": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_power_law_slicing_exponent",
+        24,
+        24
+      ],
+      [
+        "compute_power_law_slicing_exponent",
+        103,
+        1000000.0
+      ],
+      [
+        "compute_point_27_override",
+        112,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_power_law_slicing_exponent": [
+        "volume",
+        "trade_count",
+        "W",
+        "eps"
+      ],
+      "compute_point_27_override": [
+        "df",
+        "volume_col",
+        "trade_count_col",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 135
+  },
+  "point_28": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_hurst_adaptive_lifespan",
+        24,
+        100
+      ],
+      [
+        "compute_hurst_adaptive_lifespan",
+        25,
+        24
+      ],
+      [
+        "compute_hurst_adaptive_lifespan",
+        26,
+        240
+      ],
+      [
+        "compute_point_28_override",
+        122,
+        100
+      ],
+      [
+        "compute_point_28_override",
+        123,
+        24
+      ],
+      [
+        "compute_point_28_override",
+        124,
+        240
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_hurst_adaptive_lifespan": [
+        "close",
+        "W_anchor",
+        "N_min",
+        "N_max"
+      ],
+      "compute_point_28_override": [
+        "df",
+        "W_anchor",
+        "N_min",
+        "N_max",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 149
+  },
+  "point_29": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_kendall_tau_momentum_exhaustion",
+        23,
+        24
+      ],
+      [
+        "compute_point_29_override",
+        105,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_kendall_tau_momentum_exhaustion": [
+        "close",
+        "W"
+      ],
+      "compute_point_29_override": [
+        "df",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 124
+  },
+  "point_30": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_hdbscan_liquidity_clusters",
+        24,
+        100
+      ],
+      [
+        "compute_hdbscan_liquidity_clusters",
+        26,
+        0.1
+      ],
+      [
+        "compute_hdbscan_liquidity_clusters",
+        95,
+        1e-08
+      ],
+      [
+        "compute_point_30_override",
+        137,
+        100
+      ],
+      [
+        "compute_point_30_override",
+        139,
+        0.1
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_hdbscan_liquidity_clusters": [
+        "close",
+        "volume",
+        "W",
+        "min_samples",
+        "eps_scale"
+      ],
+      "compute_point_30_override": [
+        "df",
+        "volume_col",
+        "W",
+        "min_samples",
+        "eps_scale",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 164
+  },
+  "point_31": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [],
+    "signatures": {
+      "_welford_adaptive_z_score_core": [
+        "X",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_adaptive_welford_z_score": [
+        "feature_series",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_31_override": [
+        "df",
+        "target_feature_col",
+        "eps_scale",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 183
+  },
+  "point_32": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_hanning_tapered_dft_filter",
+        24,
+        128
+      ],
+      [
+        "compute_point_32_override",
+        115,
+        128
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_hanning_tapered_dft_filter": [
+        "feature_series",
+        "W",
+        "keep_bins"
+      ],
+      "compute_point_32_override": [
+        "df",
+        "target_col",
+        "W",
+        "keep_bins",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 138
+  },
+  "point_33": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_continuous_logistic_sigmoid_scale",
+        23,
+        100
+      ],
+      [
+        "compute_continuous_logistic_sigmoid_scale",
+        107,
+        100.0
+      ],
+      [
+        "compute_continuous_logistic_sigmoid_scale",
+        107,
+        100.0
+      ],
+      [
+        "compute_continuous_logistic_sigmoid_scale",
+        101,
+        1.4826
+      ],
+      [
+        "compute_point_33_override",
+        121,
+        100
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_continuous_logistic_sigmoid_scale": [
+        "target_series",
+        "W",
+        "theta",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_33_override": [
+        "df",
+        "target_col",
+        "W",
+        "theta",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 142
+  },
+  "point_34": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_causal_modwt_db4_lowpass_core",
+        60,
+        8
+      ],
+      [
+        "_causal_modwt_db4_lowpass_core",
+        86,
+        8
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "_causal_modwt_db4_lowpass_core": [
+        "X",
+        "levels"
+      ],
+      "compute_modwt_db4_trend_reconstruction": [
+        "target_series",
+        "levels"
+      ],
+      "compute_point_34_override": [
+        "df",
+        "target_col",
+        "levels",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 178
+  },
+  "point_35": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "__init__",
+        40,
+        24
+      ],
+      [
+        "compute_purged_embargoed_mask",
+        113,
+        24
+      ],
+      [
+        "compute_point_35_override",
+        153,
+        0.15
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "__init__": [
+        "self",
+        "n_splits",
+        "h",
+        "v"
+      ],
+      "split": [
+        "self",
+        "X",
+        "y",
+        "groups"
+      ],
+      "get_n_splits": [
+        "self",
+        "X",
+        "y",
+        "groups"
+      ],
+      "compute_purged_embargoed_mask": [
+        "total_length",
+        "test_start",
+        "test_end",
+        "h",
+        "v"
+      ],
+      "_load_point_35_config": [
+        "engine"
+      ],
+      "compute_point_35_override": [
+        "raw_train_size",
+        "event_index",
+        "horizon",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 165
+  },
+  "point_36": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_point_36_override",
+        44,
+        0.15
+      ],
+      [
+        "compute_point_36_override",
+        46,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_ou_stochastic_bridge"
+    ],
+    "signatures": {
+      "_load_point_36_config": [
+        "engine"
+      ],
+      "compute_point_36_override": [
+        "fill_raw",
+        "close",
+        "gap_indices",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 81
+  },
+  "point_37": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_causal_distance_correlation",
+        25,
+        24
+      ],
+      [
+        "compute_point_37_override",
+        138,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_causal_distance_correlation": [
+        "target_x",
+        "target_y",
+        "W",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_37_override": [
+        "df",
+        "col_x",
+        "col_y",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 161
+  },
+  "point_38": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_raw_microstructural_variance",
+        23,
+        24
+      ],
+      [
+        "compute_point_38_override",
+        92,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_raw_microstructural_variance": [
+        "raw_close",
+        "W"
+      ],
+      "compute_point_38_override": [
+        "df",
+        "raw_close_col",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 111
+  },
+  "point_39": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_adaptive_huber_winsorization",
+        24,
+        50
+      ],
+      [
+        "compute_adaptive_huber_winsorization",
+        25,
+        2.5
+      ],
+      [
+        "compute_adaptive_huber_winsorization",
+        103,
+        1.4826
+      ],
+      [
+        "compute_point_39_override",
+        131,
+        50
+      ],
+      [
+        "compute_point_39_override",
+        132,
+        2.5
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_adaptive_huber_winsorization": [
+        "feature_series",
+        "vol_z_series",
+        "W",
+        "k_base",
+        "eps_scale",
+        "eps_min"
+      ],
+      "compute_point_39_override": [
+        "df",
+        "feature_col",
+        "vol_z_col",
+        "W",
+        "k_base",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 158
+  },
+  "point_40": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": false,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_causal_information_weighted_pca",
+        25,
+        24
+      ],
+      [
+        "compute_point_40_override",
+        147,
+        24
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "compute_causal_information_weighted_pca": [
+        "feature_matrix",
+        "entropy_series",
+        "W",
+        "eps_min"
+      ],
+      "compute_point_40_override": [
+        "df",
+        "feature_cols",
+        "entropy_col",
+        "W",
+        "engine",
+        "symbol"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 170
+  },
+  "point_41": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_load_point_41_config",
+        24,
+        50
+      ],
+      [
+        "_load_point_41_config",
+        24,
+        300
+      ],
+      [
+        "compute_dtw_alignment",
+        45,
+        0.7
+      ]
+    ],
+    "imported_utils": [
+      "compute_dtw_phase_shift"
+    ],
+    "signatures": {
+      "_load_point_41_config": [
+        "engine"
+      ],
+      "compute_dtw_alignment": [
+        "series_a",
+        "series_b",
+        "cfg"
+      ],
+      "compute_point_41_override": [
+        "shift_raw",
+        "series_a",
+        "series_b",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 73
+  },
+  "point_42": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_load_point_42_config",
+        24,
+        20
+      ],
+      [
+        "_load_point_42_config",
+        24,
+        100
+      ],
+      [
+        "compute_range_normalization",
+        44,
+        0.7
+      ]
+    ],
+    "imported_utils": [
+      "compute_variance_stabilized_range"
+    ],
+    "signatures": {
+      "_load_point_42_config": [
+        "engine"
+      ],
+      "compute_range_normalization": [
+        "high",
+        "low",
+        "cfg"
+      ],
+      "compute_point_42_override": [
+        "range_raw",
+        "high",
+        "low",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 71
+  },
+  "point_43": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_load_point_43_config",
+        24,
+        300
+      ]
+    ],
+    "imported_utils": [
+      "compute_wavelet_decomposition"
+    ],
+    "signatures": {
+      "_load_point_43_config": [
+        "engine"
+      ],
+      "compute_wavelet_decomp": [
+        "series",
+        "cfg"
+      ],
+      "compute_point_43_override": [
+        "redundancy_raw",
+        "series",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 77
+  },
+  "point_44": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_information_weighted_rolling"
+    ],
+    "signatures": {
+      "_load_point_44_config": [
+        "engine"
+      ],
+      "compute_point_44_override": [
+        "raw_value",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 38
+  },
+  "point_45": {
+    "uses_defaults": false,
+    "defaults_name": null,
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "_load_point_45_config",
+        24,
+        100
+      ],
+      [
+        "_load_point_45_config",
+        24,
+        300
+      ],
+      [
+        "compute_copula_transform",
+        47,
+        0.7
+      ]
+    ],
+    "imported_utils": [
+      "compute_gumbel_copula_transform"
+    ],
+    "signatures": {
+      "_load_point_45_config": [
+        "engine"
+      ],
+      "compute_copula_transform": [
+        "returns",
+        "volume",
+        "cfg"
+      ],
+      "compute_point_45_override": [
+        "drift_raw",
+        "returns",
+        "volume",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 74
+  },
+  "point_46": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_yang_zhang_vol"
+    ],
+    "signatures": {
+      "_load_point_46_config": [
+        "engine"
+      ],
+      "compute_point_46_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 38
+  },
+  "point_47": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_rogers_satchell_vol"
+    ],
+    "signatures": {
+      "_load_point_47_config": [
+        "engine"
+      ],
+      "compute_point_47_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 37
+  },
+  "point_48": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_mad_vol"
+    ],
+    "signatures": {
+      "_load_point_48_config": [
+        "engine"
+      ],
+      "compute_point_48_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 40
+  },
+  "point_49": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_49_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_garman_klass_volatility",
+        39,
+        20
+      ],
+      [
+        "compute_garman_klass_volatility",
+        41,
+        50
+      ],
+      [
+        "compute_garman_klass_volatility",
+        42,
+        0.01
+      ],
+      [
+        "compute_point_49_override",
+        70,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_garman_klass_vol",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_garman_klass_volatility": [
+        "open_",
+        "high",
+        "low",
+        "close",
+        "config"
+      ],
+      "compute_point_49_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_49_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 114
+  },
+  "point_50": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_50_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_parkinson_volatility",
+        38,
+        20
+      ],
+      [
+        "compute_parkinson_volatility",
+        39,
+        30
+      ],
+      [
+        "compute_parkinson_volatility",
+        40,
+        0.01
+      ],
+      [
+        "compute_point_50_override",
+        66,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_parkinson_vol",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_parkinson_volatility": [
+        "high",
+        "low",
+        "config"
+      ],
+      "compute_point_50_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_50_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 108
+  },
+  "point_51": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_51_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_garch_volatility",
+        45,
+        50
+      ],
+      [
+        "compute_garch_volatility",
+        47,
+        0.08
+      ],
+      [
+        "compute_garch_volatility",
+        48,
+        0.85
+      ],
+      [
+        "compute_garch_volatility",
+        49,
+        60
+      ],
+      [
+        "compute_garch_volatility",
+        50,
+        0.01
+      ],
+      [
+        "compute_point_51_override",
+        74,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_garch_vol",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "_load_point_51_config": [
+        "engine"
+      ],
+      "compute_garch_volatility": [
+        "close",
+        "config"
+      ],
+      "compute_point_51_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 106
+  },
+  "point_52": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_downside_semi_vol"
+    ],
+    "signatures": {
+      "_load_point_52_config": [
+        "engine"
+      ],
+      "compute_point_52_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 37
+  },
+  "point_53": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_53_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_amihud_adjusted_realized_vol",
+        48,
+        20
+      ],
+      [
+        "compute_amihud_adjusted_realized_vol",
+        50,
+        50
+      ],
+      [
+        "compute_amihud_adjusted_realized_vol",
+        51,
+        0.01
+      ],
+      [
+        "compute_amihud_adjusted_realized_vol",
+        52,
+        20
+      ],
+      [
+        "compute_point_53_override",
+        81,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_amihud_adjusted_vol",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_amihud_adjusted_realized_vol": [
+        "close",
+        "volume",
+        "config"
+      ],
+      "compute_point_53_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_53_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 120
+  },
+  "point_54": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_54_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dcc_garch_adjusted_vol",
+        76,
+        0.08
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        76,
+        0.85
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        99,
+        0.9
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        120,
+        0.9
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        66,
+        50
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        67,
+        0.05
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        68,
+        0.9
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        69,
+        100
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        70,
+        0.01
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        99,
+        0.9
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        120,
+        0.9
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        116,
+        1e-08
+      ],
+      [
+        "compute_dcc_garch_adjusted_vol",
+        123,
+        0.2
+      ],
+      [
+        "compute_point_54_override",
+        145,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_garch_vol",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "_load_point_54_config": [
+        "engine"
+      ],
+      "compute_oas_shrinkage": [
+        "S",
+        "n"
+      ],
+      "compute_dcc_garch_adjusted_vol": [
+        "local_returns",
+        "market_returns",
+        "config"
+      ],
+      "compute_point_54_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "market_returns",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 156
+  },
+  "point_55": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_55_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_high_freq_integrated_var",
+        39,
+        20
+      ],
+      [
+        "compute_high_freq_integrated_var",
+        40,
+        20
+      ],
+      [
+        "compute_high_freq_integrated_var",
+        41,
+        50
+      ],
+      [
+        "compute_high_freq_integrated_var",
+        42,
+        0.01
+      ],
+      [
+        "compute_point_55_override",
+        68,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_integrated_var_high_freq",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_high_freq_integrated_var": [
+        "close",
+        "count",
+        "config"
+      ],
+      "compute_point_55_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_55_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 107
+  },
+  "point_56": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_beta_neutral_residual_vol"
+    ],
+    "signatures": {
+      "_load_point_56_config": [
+        "engine"
+      ],
+      "compute_point_56_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 40
+  },
+  "point_57": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_bidask_filtered_rs_vol"
+    ],
+    "signatures": {
+      "_load_point_57_config": [
+        "engine"
+      ],
+      "compute_point_57_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 38
+  },
+  "point_58": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_58_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dfa_scaled_volatility",
+        38,
+        50
+      ],
+      [
+        "compute_dfa_scaled_volatility",
+        40,
+        100
+      ],
+      [
+        "compute_dfa_scaled_volatility",
+        41,
+        0.01
+      ],
+      [
+        "compute_point_58_override",
+        65,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_dfa_vol_scaling",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_dfa_scaled_volatility": [
+        "close",
+        "config"
+      ],
+      "compute_point_58_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_58_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 105
+  },
+  "point_59": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_59_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_hurst_adaptive_lambda",
+        38,
+        50
+      ],
+      [
+        "compute_hurst_adaptive_lambda",
+        39,
+        0.1
+      ],
+      [
+        "compute_hurst_adaptive_lambda",
+        40,
+        60
+      ],
+      [
+        "compute_hurst_adaptive_lambda",
+        41,
+        0.1
+      ],
+      [
+        "compute_hurst_adaptive_lambda",
+        48,
+        0.01
+      ],
+      [
+        "compute_point_59_override",
+        65,
+        0.1
+      ]
+    ],
+    "imported_utils": [
+      "compute_hurst_exponent"
+    ],
+    "signatures": {
+      "compute_hurst_adaptive_lambda": [
+        "close",
+        "config"
+      ],
+      "compute_point_59_override": [
+        "raw_lambda",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_59_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 104
+  },
+  "point_60": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_60_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_kernel_with_jump_vol",
+        38,
+        20
+      ],
+      [
+        "compute_kernel_with_jump_vol",
+        40,
+        50
+      ],
+      [
+        "compute_kernel_with_jump_vol",
+        41,
+        0.01
+      ],
+      [
+        "compute_point_60_override",
+        66,
+        20
+      ]
+    ],
+    "imported_utils": [
+      "compute_realized_kernel_with_jump",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_kernel_with_jump_vol": [
+        "close",
+        "config"
+      ],
+      "compute_point_60_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_60_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 106
+  },
+  "point_61": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_61_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_evt_gpd_tail_risk",
+        49,
+        100
+      ],
+      [
+        "compute_evt_gpd_tail_risk",
+        48,
+        0.95
+      ],
+      [
+        "compute_evt_gpd_tail_risk",
+        50,
+        100
+      ],
+      [
+        "compute_evt_gpd_tail_risk",
+        51,
+        0.02
+      ],
+      [
+        "compute_point_61_override",
+        76,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_evt_gpd_tail",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "compute_evt_gpd_tail_risk": [
+        "close",
+        "config"
+      ],
+      "compute_point_61_override": [
+        "raw_vol",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_61_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 118
+  },
+  "point_62": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_point_62_override",
+        72,
+        50
+      ],
+      [
+        "compute_point_62_override",
+        78,
+        0.1
+      ]
+    ],
+    "imported_utils": [],
+    "signatures": {
+      "_load_point_62_config": [
+        "engine"
+      ],
+      "compute_ledoit_wolf_shrinkage": [
+        "X"
+      ],
+      "compute_point_62_override": [
+        "sample_cov",
+        "returns_matrix",
+        "engine",
+        "df",
+        "symbol"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 94
+  },
+  "point_63": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_63_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_quantile_transform_value",
+        39,
+        100
+      ],
+      [
+        "compute_quantile_transform_value",
+        40,
+        100
+      ],
+      [
+        "compute_quantile_transform_value",
+        41,
+        0.05
+      ],
+      [
+        "compute_quantile_transform_value",
+        42,
+        0.95
+      ]
+    ],
+    "imported_utils": [
+      "compute_quantile_transform"
+    ],
+    "signatures": {
+      "compute_quantile_transform_value": [
+        "values",
+        "config"
+      ],
+      "compute_point_63_override": [
+        "raw_value",
+        "df",
+        "symbol",
+        "engine",
+        "feature_series"
+      ],
+      "_load_point_63_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 105
+  },
+  "point_64": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_point_64_override",
+        44,
+        1.5
+      ],
+      [
+        "compute_point_64_override",
+        47,
+        1.5
+      ]
+    ],
+    "imported_utils": [
+      "compute_tail_var_es"
+    ],
+    "signatures": {
+      "_load_point_64_config": [
+        "engine"
+      ],
+      "compute_point_64_override": [
+        "raw_var",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 47
+  },
+  "point_65": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_65_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_ar_params",
+        42,
+        100
+      ],
+      [
+        "compute_dynamic_ar_params",
+        40,
+        0.01
+      ],
+      [
+        "compute_dynamic_ar_params",
+        41,
+        0.05
+      ],
+      [
+        "compute_dynamic_ar_params",
+        43,
+        100
+      ],
+      [
+        "compute_dynamic_ar_params",
+        46,
+        0.0001
+      ],
+      [
+        "compute_point_65_override",
+        65,
+        0.1
+      ]
+    ],
+    "imported_utils": [
+      "compute_kalman_dynamic_ar"
+    ],
+    "signatures": {
+      "compute_dynamic_ar_params": [
+        "returns",
+        "config"
+      ],
+      "compute_point_65_override": [
+        "raw_ar_coeff",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_65_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 110
+  },
+  "point_66": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_huber_robust_mean"
+    ],
+    "signatures": {
+      "_load_point_66_config": [
+        "engine"
+      ],
+      "compute_point_66_override": [
+        "raw_return",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 39
+  },
+  "point_67": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_67_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_heteroskedastic_se_ratio",
+        40,
+        50
+      ],
+      [
+        "compute_heteroskedastic_se_ratio",
+        41,
+        50
+      ],
+      [
+        "compute_heteroskedastic_se_ratio",
+        62,
+        0.1
+      ],
+      [
+        "compute_heteroskedastic_se_ratio",
+        56,
+        1e-08
+      ]
+    ],
+    "imported_utils": [
+      "compute_white_heteroskedastic_se"
+    ],
+    "signatures": {
+      "compute_heteroskedastic_se_ratio": [
+        "returns",
+        "volume",
+        "config"
+      ],
+      "compute_point_67_override": [
+        "raw_se",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_67_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 120
+  },
+  "point_68": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_68_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_rank_correlation",
+        40,
+        50
+      ],
+      [
+        "compute_rank_correlation",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_spearman_rho"
+    ],
+    "signatures": {
+      "compute_rank_correlation": [
+        "series_a",
+        "series_b",
+        "config"
+      ],
+      "compute_point_68_override": [
+        "raw_correlation",
+        "df",
+        "symbol",
+        "engine",
+        "series_a",
+        "series_b"
+      ],
+      "_load_point_68_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 109
+  },
+  "point_69": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_rolling_skewness"
+    ],
+    "signatures": {
+      "_load_point_69_config": [
+        "engine"
+      ],
+      "compute_point_69_override": [
+        "raw_skew",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 37
+  },
+  "point_70": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_70_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_rolling_fisher_kurtosis",
+        38,
+        50
+      ],
+      [
+        "compute_rolling_fisher_kurtosis",
+        39,
+        40
+      ],
+      [
+        "compute_point_70_override",
+        67,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_rolling_kurtosis"
+    ],
+    "signatures": {
+      "compute_rolling_fisher_kurtosis": [
+        "close",
+        "config"
+      ],
+      "compute_point_70_override": [
+        "raw_kurt",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_70_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 108
+  },
+  "point_71": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_71_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_beta",
+        39,
+        100
+      ],
+      [
+        "compute_dynamic_beta",
+        40,
+        0.01
+      ],
+      [
+        "compute_dynamic_beta",
+        41,
+        0.05
+      ],
+      [
+        "compute_dynamic_beta",
+        42,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_kalman_dynamic_beta"
+    ],
+    "signatures": {
+      "compute_dynamic_beta": [
+        "local_returns",
+        "market_returns",
+        "config"
+      ],
+      "compute_point_71_override": [
+        "raw_beta",
+        "df",
+        "symbol",
+        "engine",
+        "market_returns"
+      ],
+      "_load_point_71_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 111
+  },
+  "point_72": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [],
+    "signatures": {
+      "_load_point_72_config": [
+        "engine"
+      ],
+      "compute_point_72_override": [
+        "raw_tail_index",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 48
+  },
+  "point_73": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_73_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_cointegration_test",
+        40,
+        100
+      ],
+      [
+        "compute_cointegration_test",
+        42,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_rolling_johansen_trace"
+    ],
+    "signatures": {
+      "compute_cointegration_test": [
+        "series_a",
+        "series_b",
+        "config"
+      ],
+      "compute_point_73_override": [
+        "raw_cointegration",
+        "df",
+        "symbol",
+        "engine",
+        "series_a",
+        "series_b"
+      ],
+      "_load_point_73_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 112
+  },
+  "point_74": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_74_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_structural_break",
+        39,
+        100
+      ],
+      [
+        "compute_structural_break",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_cusum_break_detector"
+    ],
+    "signatures": {
+      "compute_structural_break": [
+        "returns",
+        "config"
+      ],
+      "compute_point_74_override": [
+        "raw_break_indicator",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_74_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 107
+  },
+  "point_75": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_75_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_vif_filtering",
+        40,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_vif_scores"
+    ],
+    "signatures": {
+      "compute_vif_filtering": [
+        "features",
+        "config"
+      ],
+      "compute_point_75_override": [
+        "raw_vif_score",
+        "df",
+        "symbol",
+        "engine",
+        "features"
+      ],
+      "_load_point_75_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 112
+  },
+  "point_76": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_76_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_mi_weights",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_mutual_information_distance"
+    ],
+    "signatures": {
+      "compute_mi_weights": [
+        "features",
+        "target",
+        "config"
+      ],
+      "compute_point_76_override": [
+        "raw_cluster_weight",
+        "df",
+        "symbol",
+        "engine",
+        "features",
+        "target"
+      ],
+      "_load_point_76_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 108
+  },
+  "point_77": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_77_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_pca_projection",
+        40,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_pca_distance_projections"
+    ],
+    "signatures": {
+      "compute_pca_projection": [
+        "features",
+        "config"
+      ],
+      "compute_point_77_override": [
+        "raw_cluster_distance",
+        "df",
+        "symbol",
+        "engine",
+        "features"
+      ],
+      "_load_point_77_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 110
+  },
+  "point_78": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_78_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_barrier_label",
+        40,
+        50
+      ],
+      [
+        "compute_dynamic_barrier_label",
+        42,
+        50
+      ],
+      [
+        "compute_dynamic_barrier_label",
+        45,
+        0.01
+      ],
+      [
+        "compute_dynamic_barrier_label",
+        45,
+        0.01
+      ]
+    ],
+    "imported_utils": [
+      "compute_vol_symmetric_barrier_labels"
+    ],
+    "signatures": {
+      "compute_dynamic_barrier_label": [
+        "returns",
+        "config"
+      ],
+      "compute_point_78_override": [
+        "raw_label",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_78_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 106
+  },
+  "point_79": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_79_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_point_79_override",
+        69,
+        200
+      ]
+    ],
+    "imported_utils": [
+      "generate_cpcv_paths"
+    ],
+    "signatures": {
+      "generate_cpcv_paths_for_data": [
+        "n_blocks",
+        "k_test",
+        "embargo",
+        "config"
+      ],
+      "compute_point_79_override": [
+        "raw_n_paths",
+        "n_blocks",
+        "k_test",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_79_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 112
+  },
+  "point_80": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_80_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_deflated_sharpe",
+        38,
+        0.95
+      ],
+      [
+        "compute_point_80_override",
+        65,
+        100
+      ]
+    ],
+    "imported_utils": [
+      "deflated_sharpe_ratio"
+    ],
+    "signatures": {
+      "compute_deflated_sharpe": [
+        "sharpe",
+        "n_trials",
+        "t",
+        "skew",
+        "kurt",
+        "confidence",
+        "config"
+      ],
+      "compute_point_80_override": [
+        "raw_sharpe",
+        "n_trials",
+        "t",
+        "df",
+        "symbol",
+        "skew",
+        "kurt",
+        "engine"
+      ],
+      "_load_point_80_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 107
+  },
+  "point_81": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_81_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_mst_pruned_network",
+        40,
+        0.3
+      ],
+      [
+        "compute_mst_pruned_network",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_mst_pruning"
+    ],
+    "signatures": {
+      "compute_mst_pruned_network": [
+        "returns",
+        "config"
+      ],
+      "compute_point_81_override": [
+        "raw_network_complexity",
+        "df",
+        "symbol",
+        "engine",
+        "returns"
+      ],
+      "_load_point_81_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 108
+  },
+  "point_82": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "causal_lag_cross_sectional"
+    ],
+    "signatures": {
+      "_load_point_82_config": [
+        "engine"
+      ],
+      "compute_point_82_override": [
+        "local_signal",
+        "raw_value",
+        "cross_section",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": false,
+    "has_vectorized": true,
+    "code_len": 39
+  },
+  "point_83": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_83_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_info_weighted_loss",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_information_weighted_loss"
+    ],
+    "signatures": {
+      "compute_info_weighted_loss": [
+        "predictions",
+        "actuals",
+        "information_density",
+        "config"
+      ],
+      "compute_point_83_override": [
+        "raw_loss",
+        "df",
+        "symbol",
+        "engine",
+        "predictions",
+        "actuals",
+        "information_density"
+      ],
+      "_load_point_83_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 116
+  },
+  "point_84": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_84_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_mahalanobis_cluster_distance",
+        41,
+        50
+      ],
+      [
+        "compute_mahalanobis_cluster_distance",
+        42,
+        30
+      ]
+    ],
+    "imported_utils": [
+      "compute_mahalanobis_distance"
+    ],
+    "signatures": {
+      "compute_mahalanobis_cluster_distance": [
+        "features",
+        "x_idx",
+        "y_idx",
+        "config"
+      ],
+      "compute_point_84_override": [
+        "raw_distance",
+        "df",
+        "symbol",
+        "engine",
+        "features"
+      ],
+      "_load_point_84_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 119
+  },
+  "point_85": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_85_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "compute_bma_weights"
+    ],
+    "signatures": {
+      "compute_bma_ensemble_weights": [
+        "model_likelihoods",
+        "prior_weights",
+        "config"
+      ],
+      "compute_point_85_override": [
+        "raw_ensemble_weight",
+        "df",
+        "symbol",
+        "engine",
+        "model_likelihoods"
+      ],
+      "_load_point_85_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 103
+  },
+  "point_86": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_86_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_mrmr_feature_selection",
+        42,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_mrmr_scores"
+    ],
+    "signatures": {
+      "compute_mrmr_feature_selection": [
+        "features",
+        "target",
+        "config"
+      ],
+      "compute_point_86_override": [
+        "raw_redundancy_score",
+        "df",
+        "symbol",
+        "engine",
+        "features",
+        "target"
+      ],
+      "_load_point_86_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 110
+  },
+  "point_87": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_87_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_loess_fit_prediction",
+        41,
+        20
+      ],
+      [
+        "compute_loess_fit_prediction",
+        43,
+        30
+      ]
+    ],
+    "imported_utils": [
+      "compute_loess_prediction"
+    ],
+    "signatures": {
+      "compute_loess_fit_prediction": [
+        "x",
+        "y",
+        "x_pred",
+        "config"
+      ],
+      "compute_point_87_override": [
+        "raw_prediction",
+        "df",
+        "symbol",
+        "engine",
+        "x_series",
+        "y_series",
+        "x_pred"
+      ],
+      "_load_point_87_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 108
+  },
+  "point_88": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_88_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_asymmetric_loss",
+        40,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_linex_loss"
+    ],
+    "signatures": {
+      "compute_asymmetric_loss": [
+        "errors",
+        "config"
+      ],
+      "compute_point_88_override": [
+        "raw_loss",
+        "df",
+        "symbol",
+        "engine",
+        "errors"
+      ],
+      "_load_point_88_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 104
+  },
+  "point_89": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_89_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_soft_state_membership",
+        40,
+        50
+      ],
+      [
+        "compute_point_89_override",
+        73,
+        0.33
+      ]
+    ],
+    "imported_utils": [
+      "compute_gmm_soft_membership"
+    ],
+    "signatures": {
+      "compute_soft_state_membership": [
+        "features",
+        "config"
+      ],
+      "compute_point_89_override": [
+        "raw_state",
+        "df",
+        "symbol",
+        "engine",
+        "features"
+      ],
+      "_load_point_89_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 110
+  },
+  "point_90": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_90_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "run_monte_carlo_dsr_evaluation",
+        43,
+        1000
+      ],
+      [
+        "run_monte_carlo_dsr_evaluation",
+        44,
+        0.95
+      ],
+      [
+        "run_monte_carlo_dsr_evaluation",
+        45,
+        100
+      ],
+      [
+        "run_monte_carlo_dsr_evaluation",
+        46,
+        200
+      ],
+      [
+        "run_monte_carlo_dsr_evaluation",
+        52,
+        0.1
+      ],
+      [
+        "compute_point_90_override",
+        84,
+        200
+      ],
+      [
+        "compute_point_90_override",
+        88,
+        0.1
+      ]
+    ],
+    "imported_utils": [
+      "monte_carlo_deflated_sharpe_paths"
+    ],
+    "signatures": {
+      "_load_point_90_config": [
+        "engine"
+      ],
+      "run_monte_carlo_dsr_evaluation": [
+        "returns",
+        "config"
+      ],
+      "compute_point_90_override": [
+        "raw_sharpe",
+        "returns",
+        "df",
+        "symbol",
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 125
+  },
+  "point_91": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_91_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [],
+    "imported_utils": [
+      "resolve_os_agnostic_path"
+    ],
+    "signatures": {
+      "resolve_project_paths": [
+        "config"
+      ],
+      "compute_point_91_override": [
+        "raw_path",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "validate_path_permissions": [
+        "paths"
+      ],
+      "_load_point_91_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 163
+  },
+  "point_92": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_92_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_dynamic_resource_allocation",
+        66,
+        1024.0
+      ],
+      [
+        "compute_dynamic_resource_allocation",
+        56,
+        8192
+      ],
+      [
+        "compute_dynamic_resource_allocation",
+        57,
+        512
+      ],
+      [
+        "compute_dynamic_resource_allocation",
+        58,
+        32768
+      ],
+      [
+        "compute_dynamic_resource_allocation",
+        59,
+        0.6
+      ],
+      [
+        "compute_dynamic_resource_allocation",
+        60,
+        50.0
+      ],
+      [
+        "compute_point_92_override",
+        96,
+        8192
+      ]
+    ],
+    "imported_utils": [
+      "compute_system_memory_available_gb",
+      "compute_adaptive_shard_size"
+    ],
+    "signatures": {
+      "compute_dynamic_resource_allocation": [
+        "config"
+      ],
+      "compute_point_92_override": [
+        "raw_shard_size",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_92_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": false,
+    "code_len": 143
+  },
+  "point_93": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_93_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "estimate_execution_latency_slippage",
+        77,
+        0.01
+      ],
+      [
+        "estimate_execution_latency_slippage",
+        59,
+        0.1
+      ],
+      [
+        "estimate_execution_latency_slippage",
+        60,
+        20
+      ],
+      [
+        "estimate_execution_latency_slippage",
+        63,
+        50.0
+      ],
+      [
+        "estimate_execution_latency_slippage",
+        64,
+        20
+      ],
+      [
+        "estimate_execution_latency_slippage",
+        70,
+        10000.0
+      ],
+      [
+        "compute_point_93_override",
+        113,
+        100.0
+      ]
+    ],
+    "imported_utils": [
+      "compute_latency_slippage_modifier",
+      "compute_close_to_close_vol"
+    ],
+    "signatures": {
+      "estimate_execution_latency_slippage": [
+        "signal_price",
+        "close",
+        "config"
+      ],
+      "compute_point_93_override": [
+        "raw_price",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_93_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 167
+  },
+  "point_94": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_94_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "estimate_execution_cost",
+        79,
+        0.001
+      ],
+      [
+        "estimate_execution_cost",
+        62,
+        50.0
+      ],
+      [
+        "estimate_execution_cost",
+        63,
+        0.001
+      ],
+      [
+        "estimate_execution_cost",
+        64,
+        20
+      ],
+      [
+        "estimate_execution_cost",
+        65,
+        15.0
+      ],
+      [
+        "estimate_execution_cost",
+        74,
+        10000.0
+      ],
+      [
+        "compute_point_94_override",
+        104,
+        10000.0
+      ],
+      [
+        "compute_point_94_override",
+        105,
+        1000000.0
+      ],
+      [
+        "compute_point_94_override",
+        121,
+        15.0
+      ]
+    ],
+    "imported_utils": [
+      "compute_dynamic_execution_cost",
+      "compute_corwin_schultz_spread"
+    ],
+    "signatures": {
+      "estimate_execution_cost": [
+        "order_size_usd",
+        "volume_usd",
+        "high",
+        "low",
+        "config"
+      ],
+      "compute_point_94_override": [
+        "raw_cost_bps",
+        "df",
+        "symbol",
+        "order_size_usd",
+        "volume_usd",
+        "engine"
+      ],
+      "_load_point_94_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 175
+  },
+  "point_95": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_95_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "simulate_twap_execution",
+        82,
+        1.001
+      ],
+      [
+        "simulate_twap_execution",
+        83,
+        0.999
+      ],
+      [
+        "simulate_twap_execution",
+        87,
+        0.001
+      ],
+      [
+        "simulate_twap_execution",
+        70,
+        10000.0
+      ],
+      [
+        "simulate_twap_execution",
+        69,
+        10000.0
+      ],
+      [
+        "compute_point_95_override",
+        124,
+        100.0
+      ]
+    ],
+    "imported_utils": [
+      "compute_twap_execution_price",
+      "compute_corwin_schultz_spread"
+    ],
+    "signatures": {
+      "simulate_twap_execution": [
+        "bar_opens",
+        "bar_closes",
+        "config",
+        "bar_highs",
+        "bar_lows"
+      ],
+      "compute_point_95_override": [
+        "raw_price",
+        "df",
+        "symbol",
+        "engine"
+      ],
+      "_load_point_95_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 187
+  },
+  "point_96": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_96_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_min_var_weights",
+        39,
+        100
+      ],
+      [
+        "compute_min_var_weights",
+        41,
+        0.3
+      ],
+      [
+        "compute_min_var_weights",
+        42,
+        50
+      ],
+      [
+        "compute_point_96_override",
+        67,
+        0.25
+      ],
+      [
+        "compute_point_96_override",
+        74,
+        0.25
+      ]
+    ],
+    "imported_utils": [
+      "compute_min_variance_portfolio"
+    ],
+    "signatures": {
+      "compute_min_var_weights": [
+        "returns",
+        "config"
+      ],
+      "compute_point_96_override": [
+        "raw_portfolio_weight",
+        "df",
+        "symbol",
+        "engine",
+        "returns",
+        "asset_idx"
+      ],
+      "_load_point_96_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 112
+  },
+  "point_97": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_97_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_risk_adjusted_alpha",
+        40,
+        50
+      ],
+      [
+        "compute_risk_adjusted_alpha",
+        42,
+        30
+      ]
+    ],
+    "imported_utils": [
+      "compute_jensen_alpha"
+    ],
+    "signatures": {
+      "compute_risk_adjusted_alpha": [
+        "local_returns",
+        "market_returns",
+        "config"
+      ],
+      "compute_point_97_override": [
+        "raw_attribution",
+        "df",
+        "symbol",
+        "engine",
+        "market_returns"
+      ],
+      "_load_point_97_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 109
+  },
+  "point_98": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_98_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_engle_granger_test",
+        40,
+        100
+      ],
+      [
+        "compute_engle_granger_test",
+        41,
+        50
+      ]
+    ],
+    "imported_utils": [
+      "compute_rolling_engle_granger"
+    ],
+    "signatures": {
+      "compute_engle_granger_test": [
+        "series_a",
+        "series_b",
+        "config"
+      ],
+      "compute_point_98_override": [
+        "raw_cointegration_lifespan",
+        "df",
+        "symbol",
+        "engine",
+        "series_a",
+        "series_b"
+      ],
+      "_load_point_98_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 111
+  },
+  "point_99": {
+    "uses_defaults": true,
+    "defaults_name": "_DEFAULT_POINT_99_CONFIG",
+    "defines_load_config": true,
+    "defines_compute_override": true,
+    "hardcode_violations": [
+      [
+        "compute_risk_parity_weights",
+        42,
+        0.3
+      ],
+      [
+        "compute_risk_parity_weights",
+        43,
+        50
+      ],
+      [
+        "compute_point_99_override",
+        69,
+        0.25
+      ],
+      [
+        "compute_point_99_override",
+        76,
+        0.25
+      ]
+    ],
+    "imported_utils": [
+      "compute_dynamic_risk_parity"
+    ],
+    "signatures": {
+      "compute_risk_parity_weights": [
+        "returns",
+        "illiquidity",
+        "config"
+      ],
+      "compute_point_99_override": [
+        "raw_risk_budget",
+        "df",
+        "symbol",
+        "engine",
+        "returns",
+        "asset_idx",
+        "illiquidity"
+      ],
+      "_load_point_99_config": [
+        "engine"
+      ]
+    },
+    "has_engine_call": true,
+    "has_vectorized": true,
+    "code_len": 115
+  }
+}

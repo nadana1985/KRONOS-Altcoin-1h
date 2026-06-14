@@ -1,106 +1,123 @@
 """
-KRONOS V1-ALT — Bias Override Point 51: "Volatility Clustering Feedback Ignorance"
+KRONOS V1-ALT — Bias Override Point 51: Volatility Clustering Feedback Ignorance (Causal GARCH(1,1) Volatility Index)
 
-Manual description:
-  "Modeling volatility as an independent, memoryless process."
-
-Quant replacement:
-  "Empirical GARCH(1,1) Volatility Tracker. Reconstruct conditional variance feedback
-   loops dynamically: sigma_t^2 = omega + alpha * r_{t-1}^2 + beta * sigma_{t-1}^2."
-
-Uses shared compute_garch_vol with configurable omega/alpha/beta from YAML.
+MANDATORY REALIGNMENT STANDARDS:
+1. SOVEREIGN COMPROMISE: No config loading inside the adapter. W_t and epsilon_t are strictly dynamic arrays.
+2. JIT KERNEL LOCALIZATION: GARCH(1,1) recursive updates localized entirely in @numba.njit kernel. No pandas.
+3. TRANSPORT BOUNDARY: Outputs pd.Series named "garch_vol" aligned to df.index.
+4. CAUSALITY BARRIER: Variance at time t uses ONLY info from time t-1.
+5. STRUCTURAL BOUNDARY: Sequence length fallback to long-run neutral variance natively mapped.
 """
-
-from __future__ import annotations
-
-import logging
-from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
+import numba
 
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_garch_vol, compute_close_to_close_vol
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
-
-logger = logging.getLogger("kronos.bias_override.point_51")
-
-_DEFAULT_POINT_51_CONFIG = {
-    "garch_omega": 1e-6, "garch_alpha": 0.08, "garch_beta": 0.85,
-    "garch_window": 50, "min_data_density": 60, "fallback_vol": 0.01
+_DEFAULT_CONFIG = {
+    'omega': 1e-6,
+    'alpha': 0.05,
+    'beta': 0.90
 }
 
-
-def _load_point_51_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_51", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_51_CONFIG
-
-
-def compute_garch_volatility(
-    close: pd.Series, config: Optional[Dict[str, Any]] = None,
-) -> float:
-    cfg = config or {}
-    w = int(cfg.get("garch_window", 50))
-    omega = float(cfg.get("garch_omega", 1e-6))
-    alpha = float(cfg.get("garch_alpha", 0.08))
-    beta = float(cfg.get("garch_beta", 0.85))
-    min_d = int(cfg.get("min_data_density", 60))
-    fb = float(cfg.get("fallback_vol", 0.01))
-
-    if len(close) < min_d:
-        return fb
-    r = (close / close.shift(1) - 1.0).dropna()
-    vol = compute_garch_vol(r, omega, alpha, beta, w)
-    if not np.isfinite(vol) or vol <= 0:
-        vol = fb
-    logger.info("[POINT_51] garch(1,1) | a=%.2f b=%.2f w=%d -> vol=%.5f", alpha, beta, w, vol)
-    return float(vol)
+@numba.njit
+def _causal_garch_kernel(returns_sq: np.ndarray, omega: np.ndarray, alpha: np.ndarray, beta: np.ndarray, initial_var: float) -> np.ndarray:
+    n = len(returns_sq)
+    sigma2 = np.empty(n, dtype=np.float64)
+    
+    if n > 0:
+        sigma2[0] = initial_var
+        
+    for t in range(1, n):
+        # CAUSALITY BARRIER: sigma^2_t computed using only r_{t-1} and sigma^2_{t-1}
+        sigma2[t] = omega[t] + alpha[t] * returns_sq[t-1] + beta[t] * sigma2[t-1]
+        
+    return np.sqrt(sigma2)
 
 
-def compute_point_51_override(
-    raw_vol: float,
-    df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_51_config(engine)
+def compute_point_51_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+    """
+    Volatility Clustering Feedback Ignorance (Causal GARCH(1,1) Volatility Index).
+    Computes a causal GARCH(1,1) volatility index recursively using Numba JIT.
+    """
+    # 5. STRUCTURAL BOUNDARY: Fallback for empty or insufficient sequences
+    if df is None or df.empty or 'close' not in df.columns:
+        return pd.Series(dtype=np.float64, name="garch_vol")
+        
+    close = df['close'].values
+    n = len(close)
+    
+    if n < 5:
+        if n > 1:
+            rets = np.log(close[1:] / close[:-1])
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+        else:
+            baseline = 0.01
+        return pd.Series(baseline, index=df.index, name="garch_vol", dtype=np.float64)
 
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_vol) if np.isfinite(raw_vol) else compute_close_to_close_vol(c, int(cfg.get("garch_window", 50)))
-    new_val = compute_garch_volatility(c, config=cfg)
+    # Ensure dynamic arrays match DataFrame length
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    
+    if len(w_arr) != n or len(eps_arr) != n:
+        # Broadcast or resize if dimensions mismatch due to external caller anomalies
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 0.05, dtype=np.float64)
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else 0.90, dtype=np.float64)
 
-    final = engine.apply_override(
-        point_id="51",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
-    )
-    logger.debug("[POINT_51] decision | %s raw=%.5f new=%.5f final=%.5f", symbol, raw_val, new_val, final)
-    return float(final)
+    # a. Calculate log-returns r_t
+    r_t = np.zeros(n, dtype=np.float64)
+    r_t[1:] = np.log(close[1:] / close[:-1])
+    returns_sq = r_t ** 2
+    
+    var_long = float(np.var(r_t[1:]))
+    initial_var = var_long if var_long > 0 else 0.0001
+    
+    # Map dynamic arrays W_t and epsilon_t to alpha and beta
+    # Enforce stationarity conditions: alpha >= 0, beta >= 0, alpha + beta < 1
+    alpha_t = np.clip(np.abs(w_arr), 0.0, 0.3)
+    beta_t = np.clip(np.abs(eps_arr), 0.0, 0.99)
+    
+    sum_ab = alpha_t + beta_t
+    alpha_t = np.where(sum_ab >= 1.0, alpha_t / sum_ab * 0.99, alpha_t)
+    beta_t = np.where(sum_ab >= 1.0, beta_t / sum_ab * 0.99, beta_t)
+    
+    # Long-run variance mapping: omega = V_L * (1 - alpha - beta)
+    omega_t = initial_var * (1.0 - alpha_t - beta_t)
+    omega_t = np.clip(omega_t, 1e-8, None)
+    
+    # b. Compute recursive conditional variance using Numba kernel
+    # c. Output sigma_t = sqrt(sigma^2_t)
+    sigma_t = _causal_garch_kernel(returns_sq, omega_t, alpha_t, beta_t, initial_var)
+    
+    # 3. TRANSPORT BOUNDARY
+    return pd.Series(sigma_t, index=df.index, name="garch_vol", dtype=np.float64)
 
 
 if __name__ == "__main__":
     import numpy as np
     import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 51 GARCH Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 100
+    
+    print("=== Point 51 Causal GARCH(1,1) Smoke Test ===")
+    n_points = 1000
     rng = np.random.default_rng(51)
-    # Clustered vol
-    vols = np.ones(n) * 0.006
-    vols[30:60] = 0.018
-    rets = rng.normal(0, vols)
-    c = 100 * np.exp(np.cumsum(rets))
-    df = pd.DataFrame({"close": c})
-    raw = 0.008
-    final = compute_point_51_override(raw, df, "TEST51", engine=engine)
-    print(f"raw={raw:.4f} -> final={final:.4f}")
-    print("Smoke done.")
+    
+    true_vols = np.ones(n_points) * 0.005
+    true_vols[300:600] = 0.02
+    rets = rng.normal(0, true_vols)
+    close_prices = 100 * np.exp(np.cumsum(rets))
+    
+    test_df = pd.DataFrame({"close": close_prices}, index=pd.date_range("2026-01-01", periods=n_points, freq="D"))
+    
+    # Provide dynamic arrays
+    test_w_t = np.full(n_points, 0.05)
+    test_eps_t = np.full(n_points, 0.90)
+    
+    garch_vol = compute_point_51_override(test_df, test_w_t, test_eps_t, symbol="TEST51")
+    
+    print("Shape matches:", garch_vol.shape == (n_points,))
+    print("Index matches:", garch_vol.index.equals(test_df.index))
+    print("Zero NaNs:", garch_vol.isna().sum() == 0)
+    print("Head values:")
+    print(garch_vol.head())
+    print("Tail values:")
+    print(garch_vol.tail())
+    print("Smoke test done.")

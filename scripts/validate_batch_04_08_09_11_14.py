@@ -57,42 +57,49 @@ def main():
     df = make_synthetic_df()
     symbol = "BATCHTESTUSDT"
 
+    def to_scalar(v):
+        if hasattr(v, "iloc"):
+            return v.iloc[-1]
+        if hasattr(v, "__len__") and not isinstance(v, (str, dict)):
+            return v[-1]
+        return v
+
     # Point 04
     print("\n--- Point 04: Manual Linear Multiplier Bias (rolling rank) ---")
     raw_mult = 4.2
     proxy = (df["close"].pct_change().abs() * df["volume"]).dropna()
     final04 = compute_point_04_override(raw_mult, df, symbol, history_proxy=proxy, engine=engine)
-    print(f"  raw_mult={raw_mult:.2f} -> final (engine)={final04:.3f}  (raw expected)")
+    print(f"  raw_mult={raw_mult:.2f} -> final (engine)={to_scalar(final04):.3f}  (raw expected)")
 
     # Point 09
     print("\n--- Point 09: Static Percentage Threshold Bias (ATR bandwidth) ---")
     raw_bw = 0.005
     final09 = compute_point_09_override(raw_bw, df, symbol, engine=engine)
-    print(f"  raw_bw={raw_bw:.4f} -> final (engine)={final09:.5f}")
+    print(f"  raw_bw={raw_bw:.4f} -> final (engine)={to_scalar(final09):.5f}")
 
     # Point 11
     print("\n--- Point 11: Arbitrary EWM Smoothing Span Bias (VSES alpha) ---")
     raw_alpha = 0.12
     final11 = compute_point_11_override(raw_alpha, df, symbol, engine=engine)
-    print(f"  raw_alpha={raw_alpha:.3f} -> final (engine)={final11:.4f}")
+    print(f"  raw_alpha={raw_alpha:.3f} -> final (engine)={to_scalar(final11):.4f}")
 
     # Point 14
     print("\n--- Point 14: Hardcoded Denominator Epsilon Guards (dynamic eps) ---")
     raw_eps = 1e-8
     final14 = compute_point_14_override(raw_eps, df, symbol, engine=engine)
-    print(f"  raw_eps={raw_eps:.2e} -> final (engine)={final14:.2e}")
+    print(f"  raw_eps={raw_eps:.2e} -> final (engine)={to_scalar(final14):.2e}")
 
     # Point 08
     print("\n--- Point 08: Hardcoded Lookback Scaling Ratios (adaptive cycle) ---")
     raw_w = 120
     final08 = compute_point_08_override(raw_w, df, symbol, engine=engine)
-    print(f"  raw_w={raw_w} -> final (engine)={final08}")
+    print(f"  raw_w={raw_w} -> final (engine)={to_scalar(final08)}")
 
     # Low data test (one example)
     print("\n--- Low data density fallback example (Point 14) ---")
     short_df = df.tail(12)
     f14_low = compute_point_14_override(1e-8, short_df, symbol, engine=engine)
-    print(f"  short data (n=12) raw_eps=1e-8 -> final={f14_low:.2e} (fallback)")
+    print(f"  short data (n=12) raw_eps=1e-8 -> final={to_scalar(f14_low):.2e} (fallback)")
 
     print("\n" + "=" * 75)
     print("Batch validation complete.")

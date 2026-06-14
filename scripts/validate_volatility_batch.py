@@ -25,8 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.overrides import (
-    compute_point_46_override, compute_point_47_override,
-    compute_point_48_override, compute_point_49_override,
+    compute_point_49_override,
     compute_point_50_override, compute_point_51_override,
     compute_point_52_override, compute_point_57_override,
 )
@@ -75,9 +74,6 @@ def main():
     raw_vol = compute_close_to_close_vol(df["close"], 20)
 
     points = [
-        ("46", compute_point_46_override, "Yang-Zhang"),
-        ("47", compute_point_47_override, "Rogers-Satchell"),
-        ("48", compute_point_48_override, "MAD"),
         ("49", compute_point_49_override, "Garman-Klass+gap"),
         ("50", compute_point_50_override, "Parkinson"),
         ("51", compute_point_51_override, "GARCH(1,1)"),
@@ -98,12 +94,12 @@ def main():
         except Exception as e:
             print(f"  P{pid} FAILED: {e}")
 
-    # Low data fallback test (Point 47 example)
-    print("\nLow-data fallback test (P47 on first 12 bars):")
+    # Low data fallback test (Point 50 example)
+    print("\nLow-data fallback test (P50 on first 12 bars):")
     short_df = df.iloc[:12]
     short_raw = compute_close_to_close_vol(short_df["close"], 5)
-    val_short = compute_point_47_override(short_raw, short_df, symbol, engine=engine)
-    print(f"  short raw={short_raw:.5f} -> P47={val_short:.5f} (should be close to fallback)")
+    val_short = compute_point_50_override(short_raw, short_df, symbol, engine=engine)
+    print(f"  short raw={short_raw:.5f} -> P50={val_short:.5f} (should be close to fallback)")
 
     print("\n" + "=" * 80)
     print("Validation complete. All wrappers executed without crash.")

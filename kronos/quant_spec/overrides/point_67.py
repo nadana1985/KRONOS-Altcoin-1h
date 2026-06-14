@@ -1,120 +1,239 @@
 """
-KRONOS V1-ALT — Bias Override Point 67: "Homoskedastic Error Term Assumptions"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 67: "White's HC0 Standard Error Estimator"
 
-Manual description:
-  "Assuming regression error terms are homoskedastic across different assets."
-
-Quant replacement:
-  "White's Heteroskedasticity-Consistent Covariance Estimator.
-   Adjust regression standard errors: Sigma_b = (X'X)^{-1} X' Omega X (X'X)^{-1}."
-
-Uses shared compute_white_heteroskedastic_se.
+Realigned to V5 standards:
+- Parameter-free dynamic drivers (W_t, epsilon_t arrays)
+- JIT Kernel Localization (@numba.njit) for OLS and HC0 Sandwich Covariance
+- Causal (t-1) slicing strictly observed
+- Time-series return aligned to df.index
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_white_heteroskedastic_se
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_67")
 
 
-
-_DEFAULT_POINT_67_CONFIG = {"regression_window": 50, "min_data_density": 50, "fallback_se_ratio": 1.0}
-
-
-def compute_heteroskedastic_se_ratio(
-    returns: pd.Series,
-    volume: pd.Series = None,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    """Pure White's HC SE ratio: HC_se / OLS_se averaged across features."""
-    cfg = config or {}
-    w = int(cfg.get("regression_window", 50))
-    min_d = int(cfg.get("min_data_density", 50))
-
-    r = pd.to_numeric(returns, errors="coerce").dropna().tail(w)
-    if len(r) < min_d:
-        return float(cfg.get("fallback_se_ratio", 1.0))
-
-    # Simple regression: returns ~ lagged_returns
-    y = r.iloc[1:].values
-    X = np.column_stack([np.ones(len(y)), r.iloc[:-1].values])
-    if len(y) < 3:
-        return 1.0
-
-    try:
-        beta = np.linalg.lstsq(X, y, rcond=None)[0]
-        resid = y - X @ beta
-        ols_se = np.sqrt(np.diag(np.linalg.inv(X.T @ X + 1e-8 * np.eye(X.shape[1]))))
-        hc_se = compute_white_heteroskedastic_se(X, resid)
-        ratio = float(np.mean(hc_se / np.maximum(ols_se, 1e-12)))
-    except (np.linalg.LinAlgError, ZeroDivisionError):
-        ratio = 1.0
-
-    ratio = float(np.clip(ratio, 0.1, 10.0))
-    logger.info("[POINT_67] white_hc_se_ratio=%.4f", ratio)
-    return ratio
+@njit(cache=True)
+def _causal_white_hc0_kernel(
+    y_arr: np.ndarray,
+    X_arr: np.ndarray,
+    W_t_arr: np.ndarray,
+    eps_arr: np.ndarray
+) -> np.ndarray:
+    """
+    JIT-optimized causal rolling HC0 Sandwich Standard Error Estimator.
+    X_arr shape: (N, P). Col 0 is the primary regressor.
+    """
+    n, p = X_arr.shape
+    out = np.zeros(n, dtype=np.float64)
+    
+    for t in range(n):
+        lookback = int(W_t_arr[t])
+        epsilon_t = eps_arr[t]
+        
+        # Structural Boundary: warm-up period zeroes
+        if lookback <= p or t < lookback:
+            out[t] = 0.0
+            continue
+            
+        # Causality barrier: historical slice strictly up to t-1
+        Y_slice = y_arr[t - lookback : t]
+        X_slice = X_arr[t - lookback : t]
+        
+        # 1. Compute X'X
+        XtX = np.zeros((p, p), dtype=np.float64)
+        for i in range(lookback):
+            for j in range(p):
+                for k in range(p):
+                    XtX[j, k] += X_slice[i, j] * X_slice[i, k]
+                    
+        # 2. Ridge Matrix Stabilization (epsilon_t as the floor)
+        # Guarantees invertibility of multi-collinear pathways
+        for j in range(p):
+            XtX[j, j] += epsilon_t
+            
+        # 3. Invert (X'X)
+        # (Numba safely executes np.linalg.inv on 2D arrays; guaranteed by ridge)
+        XtX_inv = np.linalg.inv(XtX)
+        
+        # 4. Compute X'Y
+        XtY = np.zeros(p, dtype=np.float64)
+        for i in range(lookback):
+            for j in range(p):
+                XtY[j] += X_slice[i, j] * Y_slice[i]
+                
+        # 5. OLS Beta = (X'X)^-1 X'Y
+        beta = np.zeros(p, dtype=np.float64)
+        for j in range(p):
+            for k in range(p):
+                beta[j] += XtX_inv[j, k] * XtY[k]
+                
+        # 6. Extract Residuals (e)
+        e = np.zeros(lookback, dtype=np.float64)
+        for i in range(lookback):
+            pred = 0.0
+            for j in range(p):
+                pred += X_slice[i, j] * beta[j]
+            e[i] = Y_slice[i] - pred
+            
+        # 7. Construct S = X' * diag(e^2) * X (Meat of the Sandwich)
+        S = np.zeros((p, p), dtype=np.float64)
+        for i in range(lookback):
+            e2 = e[i] * e[i]
+            for j in range(p):
+                for k in range(p):
+                    S[j, k] += e2 * X_slice[i, j] * X_slice[i, k]
+                    
+        # 8. Compute HC0 Covariance Matrix = (X'X)^-1 * S * (X'X)^-1
+        temp = np.zeros((p, p), dtype=np.float64)
+        for j in range(p):
+            for k in range(p):
+                for m in range(p):
+                    temp[j, k] += XtX_inv[j, m] * S[m, k]
+                    
+        hc0_cov = np.zeros((p, p), dtype=np.float64)
+        for j in range(p):
+            for k in range(p):
+                for m in range(p):
+                    hc0_cov[j, k] += temp[j, m] * XtX_inv[m, k]
+                    
+        # 9. Extract Standard Error of the primary coefficient (index 0)
+        var_coef = hc0_cov[0, 0]
+        if var_coef > 0:
+            out[t] = math.sqrt(var_coef)
+        else:
+            out[t] = 0.0
+            
+    return out
 
 
 def compute_point_67_override(
-    raw_se: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_67_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_se) if np.isfinite(raw_se) else 1.0
-
-    ratio = compute_heteroskedastic_se_ratio(c, config=cfg)
-    new_val = raw_val * ratio
-
-    final = engine.apply_override(
-        point_id="67",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    benchmark_df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    Rolling White's Heteroskedasticity-Consistent (HC0) Standard Error Estimator.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Target asset data.
+    W_t : int/float/array
+        Dynamic rolling regression lookback array.
+    epsilon_t : float/array
+        Matrix ridge regression stabilization floor array.
+    benchmark_df : pd.DataFrame
+        Optional explicit benchmark dataframe.
+    symbol : str
+        Optional identifier.
+        
+    Returns
+    -------
+    pd.Series
+        Series named "heteroskedastic_se" aligned to df.index.
+    """
+    if df.empty or "close" not in df.columns:
+        return pd.Series(name="heteroskedastic_se", dtype=float)
+        
+    n = len(df)
+    
+    # Calculate target returns
+    y_arr = pd.to_numeric(df["close"], errors="coerce").pct_change().fillna(0.0).values
+    
+    # Resolve Benchmark Returns
+    if benchmark_df is not None and not benchmark_df.empty:
+        b_col = benchmark_df.columns[0]
+        b_arr = pd.to_numeric(benchmark_df[b_col], errors="coerce").pct_change().fillna(0.0).values
+    elif "benchmark" in df.columns:
+        b_arr = pd.to_numeric(df["benchmark"], errors="coerce").pct_change().fillna(0.0).values
+    else:
+        logger.warning(f"[POINT_67] No benchmark provided for {symbol}. Using zeros.")
+        b_arr = np.zeros(n)
+        
+    # Construct Independent Matrix X = [Benchmark, Intercept]
+    X_arr = np.column_stack((b_arr, np.ones(n, dtype=np.float64)))
+    
+    # Driver Normalization
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
+    else:
+        W_t_arr = np.full(n, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        eps_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        eps_arr = epsilon_t
+    else:
+        eps_arr = np.full(n, float(epsilon_t))
+        
+    # Execute JIT Kernel
+    hc0_se_arr = _causal_white_hc0_kernel(
+        y_arr=y_arr,
+        X_arr=X_arr,
+        W_t_arr=W_t_arr,
+        eps_arr=eps_arr
     )
-    logger.debug("[POINT_67] decision | %s raw=%.4f new=%.4f final=%.4f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    # Transport boundary
+    result_series = pd.Series(hc0_se_arr, index=df.index, name="heteroskedastic_se")
+    logger.info(f"[POINT_67] Completed HC0 SE Mapping for {symbol}")
+    
+    return result_series
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 67 White's HC SE Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 120
-    rng = np.random.default_rng(67)
-    rets = rng.normal(0, 0.01, n)
-    # Heteroskedastic regime change
-    rets[60:80] *= 5
-    df = pd.DataFrame({"close": 100 * np.exp(np.cumsum(rets))})
-    final = compute_point_67_override(0.01, df, "TEST67", engine=engine)
-    print(f"raw_se=0.0100 -> final={final:.4f}")
-
-def _load_point_67_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_67", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_67_CONFIG
-
-
-
-
-
+    print("=== Point 67 V5 HC0 Standard Error Smoke Test ===")
+    
+    np.random.seed(67)
+    n = 300
+    
+    # Generate Benchmark Returns
+    market_ret = np.random.normal(0.0005, 0.01, n)
+    
+    # Generate Heteroskedastic Target Returns
+    # Volatility scales with time to simulate heteroskedasticity
+    vol_scale = np.linspace(0.5, 3.0, n)
+    idiosyncratic_noise = np.random.normal(0, 0.01, n) * vol_scale
+    
+    target_ret = 1.2 * market_ret + idiosyncratic_noise
+    
+    # Convert to price series
+    market_price = 100 * np.exp(np.cumsum(market_ret))
+    target_price = 100 * np.exp(np.cumsum(target_ret))
+    
+    idx_dt = pd.date_range("2023-01-01", periods=n)
+    
+    df_asset = pd.DataFrame({"close": target_price}, index=idx_dt)
+    df_bench = pd.DataFrame({"close": market_price}, index=idx_dt)
+    
+    # Execute Adapter with multi-collinear stabilization (epsilon_t)
+    hc0_se_series = compute_point_67_override(
+        df=df_asset,
+        W_t=50,
+        epsilon_t=1e-5,  # Ridge floor
+        benchmark_df=df_bench,
+        symbol="HETERO_ASSET"
+    )
+    
+    print("\n--- Tail of HC0 Standard Error Series ---")
+    print(hc0_se_series.tail(10))
+    
+    # Verify that SE exists and tracks successfully without crashing from singular matrices
+    valid_count = hc0_se_series[hc0_se_series > 0].count()
+    success = valid_count == (n - 50)
+    
+    print(f"\nOperational Check: Did HC0 kernel compute completely without LinAlg crash? {success}")

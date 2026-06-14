@@ -17,6 +17,21 @@ from kronos.quant_spec.override_config_cache import get_cached_point_config_with
 
 _logger = logging.getLogger("kronos.bias_override.point_11")
 
+_DEFAULT_CONFIG = {
+    "alpha_base": 0.1,
+    "W": 24,
+    "volume_col": "quote_asset_volume",
+    "epsilon": 1e-12
+}
+
+
+def _load_point_11_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_11", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
+
 
 @numba.njit(cache=True)
 def _compute_vses_recursive(X: np.ndarray, alpha_t: np.ndarray) -> np.ndarray:
@@ -49,8 +64,9 @@ def _compute_vses_recursive(X: np.ndarray, alpha_t: np.ndarray) -> np.ndarray:
 def compute_volume_synchronized_exponential_smoothing(
     X: Union[pd.Series, np.ndarray],
     Q: Union[pd.Series, np.ndarray],
-    alpha_base: float = 0.1,
-    W: int = 24
+    alpha_base: float = _DEFAULT_CONFIG["alpha_base"],
+    W: int = _DEFAULT_CONFIG["W"],
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes a strictly causal, dynamic Volume-Synchronized Exponential Smoothing (VSES) filter.
@@ -74,7 +90,7 @@ def compute_volume_synchronized_exponential_smoothing(
     rolling_mean_Q = np.empty_like(rolling_mean_raw)
     rolling_mean_Q[0] = safe_mean
     rolling_mean_Q[1:] = rolling_mean_raw[:-1]
-    rolling_mean_Q = np.maximum(rolling_mean_Q, 1e-12)
+    rolling_mean_Q = np.maximum(rolling_mean_Q, eps)
     
     alpha_raw = alpha_base * (Q_arr / rolling_mean_Q)
     alpha_t = np.clip(alpha_raw, 0.0, 1.0)
@@ -87,94 +103,115 @@ def compute_volume_synchronized_exponential_smoothing(
 
 
 def compute_point_11_override(
-    raw_alpha: Optional[float] = None,
+    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
     df: Optional[pd.DataFrame] = None,
     symbol: str = '',
-    engine: Optional[Any] = None,
-    target_column: Optional[str] = None,
-    alpha_base: float = 0.1,
-    W: int = 24,
-    volume_col: str = "quote_asset_volume",
-    *args,
+    engine: Optional[BiasOverrideEngine] = None,
     **kwargs
-) -> Union[float, pd.Series]:
+) -> Union[Dict[str, Any], Any]:
     """
     Unified Point 11 override supporting:
     1. Standard target column smoothing: compute_point_11_override(df, target_column, ...)
     2. Raw alpha dynamics query: compute_point_11_override(raw_alpha, df, symbol, engine)
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
-    # Resolve parameters from dual calling conventions
-    if len(args) > 0 and isinstance(args[0], pd.DataFrame):
-        df_in = args[0]
-        t_col = target_column if target_column is not None else (args[1] if len(args) > 1 else None)
-    elif df is not None:
-        df_in = df
-        t_col = target_column
-    else:
-        df_in = None
-        t_col = target_column
+    df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
+    
+    cfg = _load_point_11_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
-    a_base = raw_alpha if raw_alpha is not None else alpha_base
+    a_base = kwargs.get("alpha_base", kwargs.get("raw_alpha"))
+    if a_base is None:
+        if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+            a_base = float(raw_value)
+        else:
+            a_base = float(cfg["alpha_base"])
+    else:
+        a_base = float(a_base)
+
+    t_col = kwargs.get("target_column")
+    w_val = int(kwargs.get("W", cfg["W"]))
+    vol_col = kwargs.get("volume_col", cfg["volume_col"])
+    eps = float(cfg["epsilon"])
     
     try:
         if df_in is None:
-            return float(a_base)
+            fallback_res = float(a_base)
+            if engine is not None:
+                return engine.apply_override(point_id="11", raw_value=float(a_base), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
             
-        vol_col = volume_col if volume_col in df_in.columns else "volume"
-        if vol_col not in df_in.columns:
-            vol_col = "volume" if "volume" in df_in.columns else None
+        actual_vol = vol_col if vol_col in df_in.columns else "volume"
+        if actual_vol not in df_in.columns:
+            actual_vol = "volume" if "volume" in df_in.columns else None
             
-        if vol_col is None:
-            return float(a_base) if t_col is None else pd.Series(df_in[t_col], index=df_in.index)
+        if actual_vol is None:
+            fallback_res = float(a_base) if t_col is None else pd.Series(df_in[t_col], index=df_in.index)
+            if engine is not None:
+                return engine.apply_override(point_id="11", raw_value=float(a_base) if t_col is None else df_in[t_col], override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
 
-        # Compute dynamic alphas
-        Q_arr = df_in[vol_col].astype(float).values
+        Q_arr = df_in[actual_vol].astype(float).values
         safe_mean = np.mean(Q_arr) if len(Q_arr) > 0 else 1.0
-        Q_padded = np.pad(Q_arr, (W - 1, 0), mode='constant', constant_values=safe_mean)
-        windows = np.lib.stride_tricks.sliding_window_view(Q_padded, window_shape=W)
+        Q_padded = np.pad(Q_arr, (w_val - 1, 0), mode='constant', constant_values=safe_mean)
+        windows = np.lib.stride_tricks.sliding_window_view(Q_padded, window_shape=w_val)
         rolling_mean_raw = np.mean(windows, axis=1)
         
         rolling_mean_Q = np.empty_like(rolling_mean_raw)
         rolling_mean_Q[0] = safe_mean
         rolling_mean_Q[1:] = rolling_mean_raw[:-1]
-        rolling_mean_Q = np.maximum(rolling_mean_Q, 1e-12)
+        rolling_mean_Q = np.maximum(rolling_mean_Q, eps)
         
         alpha_t = np.clip(a_base * (Q_arr / rolling_mean_Q), 0.0, 1.0)
         
         if t_col is None:
-            # Direct raw alpha dynamic calculation mode: return the final scalar dynamic alpha
             new_val = float(alpha_t[-1]) if len(alpha_t) > 0 else float(a_base)
             if engine is not None:
-                final = engine.apply_override(
+                return engine.apply_override(
                     point_id="11",
                     raw_value=float(a_base),
                     override_value=new_val,
                     df=df_in,
-                    symbol=symbol
+                    symbol=symbol,
+                    diagnostics=diagnostics
                 )
-                return float(final)
-            return new_val
+            return {"override": new_val, "diagnostics": diagnostics}
         else:
-            # Target column smoothing mode: returns Series of smoothed values
             new_val = compute_volume_synchronized_exponential_smoothing(
                 X=df_in[t_col],
-                Q=df_in[vol_col],
+                Q=df_in[actual_vol],
                 alpha_base=a_base,
-                W=W
+                W=w_val,
+                eps=eps
             )
             if engine is not None:
-                final_series = engine.apply_override(
+                return engine.apply_override(
                     point_id="11",
                     raw_value=df_in[t_col],
                     override_value=new_val,
                     df=df_in,
-                    symbol=symbol
+                    symbol=symbol,
+                    diagnostics=diagnostics
                 )
-                return final_series
-            return new_val
+            return {"override": new_val, "diagnostics": diagnostics}
             
     except Exception as e:
         _logger.error(f"[POINT_11] VSES computation failed for {symbol}: {e}")
-        if t_col is not None and df_in is not None:
-            return pd.Series(df_in[t_col], index=df_in.index, name="vses_smoothed_feature")
-        return float(a_base)
+        fallback_res = pd.Series(df_in[t_col], index=df_in.index, name="vses_smoothed_feature") if t_col is not None and df_in is not None else float(a_base)
+        if engine is not None:
+            try:
+                return engine.apply_override(
+                    point_id="11",
+                    raw_value=df_in[t_col] if t_col is not None and df_in is not None else float(a_base),
+                    override_value=fallback_res,
+                    df=df_in,
+                    symbol=symbol,
+                    error=str(e)
+                )
+            except Exception:
+                return fallback_res
+        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}

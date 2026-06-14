@@ -1,109 +1,173 @@
 """
-KRONOS V1-ALT — Bias Override Point 97: "Uniform Performance Attributions"
-
-Manual description:
-  "Evaluating performance using unadjusted total return metrics, ignoring systemic risk and coin beta."
-
-Quant replacement:
-  "Beta-Neutral Risk-Adjusted Attribution (Jensen's Alpha).
-   alpha_i,t = R_i,t - [R_f,t + beta_i,t * (R_m,t - R_f,t)]."
-
-Uses shared compute_jensen_alpha.
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 97: "Limit Order Book Queue Priority Placement Modeler"
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_jensen_alpha
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_97")
 
-
-
-_DEFAULT_POINT_97_CONFIG = {"window": 50, "risk_free_rate": 0.0, "min_data_density": 30, "fallback_alpha": 0.0}
-
-
-def compute_risk_adjusted_alpha(
-    local_returns: pd.Series,
-    market_returns: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    """Pure Jensen's Alpha computation."""
-    cfg = config or {}
-    w = int(cfg.get("window", 50))
-    rf = float(cfg.get("risk_free_rate", 0.0))
-    min_d = int(cfg.get("min_data_density", 30))
-
-    if len(local_returns) < min_d or len(market_returns) < min_d:
-        return float(cfg.get("fallback_alpha", 0.0))
-
-    alpha = compute_jensen_alpha(local_returns, market_returns, rf, w)
-    logger.info("[POINT_97] jensen_alpha=%.6f", alpha)
-    return alpha
-
+@njit(cache=True)
+def _compute_queue_priority_kernel(
+    queue_sizes: np.ndarray,
+    fill_rates: np.ndarray,
+    cancel_rates: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray
+) -> np.ndarray:
+    """
+    JIT Kernel for Queue Priority Placement Modeler.
+    Computes the rolling probability of limit order execution.
+    """
+    n = len(queue_sizes)
+    scores = np.zeros(n, dtype=np.float64)
+    
+    for t in range(1, n):
+        window = int(W_t[t])
+        eps = epsilon_t[t]
+        
+        # CAUSALITY BARRIER: Only use historical data strictly up to t-1
+        if window < 2 or t < window:
+            scores[t] = 0.0
+            continue
+            
+        start_idx = max(0, t - window)
+        
+        hist_queue = queue_sizes[start_idx:t]
+        hist_fills = fill_rates[start_idx:t]
+        hist_cancels = cancel_rates[start_idx:t]
+        
+        N = len(hist_queue)
+        
+        if N < 2:
+            scores[t] = 0.0
+            continue
+            
+        # epsilon_t acts as dynamic queue depletion half-life modifier
+        half_life = eps if eps > 0.0 else 1e-4
+        decay_constant = np.log(2.0) / half_life
+        
+        weighted_fills = 0.0
+        weighted_cancels = 0.0
+        weight_sum = 0.0
+        
+        # Exponentially decay historical fill and cancel velocities natively
+        for i in range(N):
+            k = N - i
+            weight = np.exp(-decay_constant * k)
+            weighted_fills += hist_fills[i] * weight
+            weighted_cancels += hist_cancels[i] * weight
+            weight_sum += weight
+            
+        if weight_sum > 0.0:
+            avg_fill = weighted_fills / weight_sum
+            avg_cancel = weighted_cancels / weight_sum
+        else:
+            avg_fill = 0.0
+            avg_cancel = 0.0
+            
+        # The last known queue size (at t-1)
+        current_queue = hist_queue[N - 1]
+        
+        if current_queue <= 0.0:
+            # If the queue is fully depleted, execution probability jumps natively to ~1.0
+            scores[t] = 1.0
+            continue
+            
+        # Queue depletion intensity
+        depletion_rate = avg_fill + avg_cancel
+        
+        if depletion_rate <= 0.0:
+            scores[t] = 0.0
+        else:
+            # Estimate probability of execution mathematically natively
+            # Probability P = 1.0 - exp( - (depletion_rate * expected_time_horizon) / current_queue )
+            # Window length serves as the tactical time horizon proxy
+            prob = 1.0 - np.exp(- (depletion_rate * window) / current_queue)
+            
+            # Clamp limits organically
+            scores[t] = min(1.0, max(0.0, prob))
+            
+    return scores
 
 def compute_point_97_override(
-    raw_attribution: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    market_returns: pd.Series = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_97_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_attribution) if np.isfinite(raw_attribution) else 0.0
-    local_rets = np.log((c / c.shift(1)).clip(lower=1e-12))
-
-    if market_returns is not None:
-        new_val = compute_risk_adjusted_alpha(local_rets, market_returns, config=cfg)
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    queue_col: str = "queue_size",
+    fill_col: str = "fill_rate",
+    cancel_col: str = "cancel_rate",
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    Limit Order Book Queue Priority Placement Modeler Adapter.
+    """
+    n = len(df)
+    
+    # Extract structural order book columns (fall back safely if missing)
+    queue_sizes = pd.to_numeric(df.get(queue_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
+    fill_rates = pd.to_numeric(df.get(fill_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
+    cancel_rates = pd.to_numeric(df.get(cancel_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
+    
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
     else:
-        new_val = raw_val
-
-    final = engine.apply_override(
-        point_id="97",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+        W_t_arr = np.full(n, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        epsilon_t_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        epsilon_t_arr = epsilon_t
+    else:
+        epsilon_t_arr = np.full(n, float(epsilon_t))
+        
+    scores_arr = _compute_queue_priority_kernel(
+        queue_sizes=queue_sizes,
+        fill_rates=fill_rates,
+        cancel_rates=cancel_rates,
+        W_t=W_t_arr,
+        epsilon_t=epsilon_t_arr
     )
-    logger.debug("[POINT_97] decision | %s raw=%.6f new=%.6f final=%.6f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    logger.info(f"[POINT_97] Completed Limit Order Book Queue Placement dynamically securely smoothly for {symbol}")
+    
+    return pd.Series(scores_arr, index=df.index, name="queue_priority_score")
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 97 Jensen's Alpha Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 120
-    rng = np.random.default_rng(97)
-    mkt = rng.normal(0.001, 0.01, n)
-    local = 0.0015 + 0.8 * mkt + rng.normal(0, 0.005, n)  # alpha = 0.0005
-    c = 100 * np.exp(np.cumsum(local))
-    df = pd.DataFrame({"close": c})
-    final = compute_point_97_override(0.0, df, "TEST97", engine=engine, market_returns=pd.Series(mkt))
-    print(f"raw_attr=0.000 -> final={final:.6f}")
-
-def _load_point_97_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_97", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_97_CONFIG
-
-
-
-
-
+    print("=== Point 97 V5 LOB Queue Placement Modeler Smoke Test ===")
+    np.random.seed(97)
+    n = 100
+    
+    # Synthetic Order Book Matrix Context
+    df = pd.DataFrame({
+        "queue_size": np.abs(np.random.randn(n) * 100 + 500),   # Constant load of ~500 contracts
+        "fill_rate": np.abs(np.random.randn(n) * 20 + 50),      # Filling ~50 contracts/bar
+        "cancel_rate": np.abs(np.random.randn(n) * 10 + 20)     # Canceling ~20 contracts/bar
+    }, index=pd.date_range("2021-01-01", periods=n))
+    
+    scores = compute_point_97_override(
+        df=df,
+        W_t=10, 
+        epsilon_t=3.0, 
+        queue_col="queue_size",
+        fill_col="fill_rate",
+        cancel_col="cancel_rate",
+        symbol="TEST97"
+    )
+    
+    print("\n[Sample Queue Priority Execution Probabilities (Last 5 Bars)]")
+    print(scores.tail())
+    
+    print("\n[Validation Checks]")
+    print(f"1. Strict Lookahead Insulation (t < W_t -> 0.0)? {scores.iloc[5] == 0.0}")
+    print(f"2. Values dynamically constrained between 0.0 and 1.0 cleanly natively? {scores.max() <= 1.0 and scores.min() >= 0.0}")

@@ -59,7 +59,9 @@ def make_microstructure_df(n: int = 120, seed: int = 42, regime: str = "mixed") 
 
     return pd.DataFrame({
         "open": o, "high": h, "low": l, "close": c,
-        "volume": vol, "taker_buy_base_volume": tb, "count": cnt
+        "volume": vol, "taker_buy_base_volume": tb,
+        "taker_buy_base_asset_volume": tb,
+        "count": cnt, "number_of_trades": cnt
     })
 
 
@@ -68,7 +70,17 @@ def main():
     print("KRONOS Microstructure Batch Validation (17,19,21,22,25,26)")
     print("=" * 85)
 
+    import inspect
+    print("Location of compute_point_19_override:", inspect.getfile(compute_point_19_override))
+
     engine = BiasOverrideEngine()
+
+    def to_scalar(v):
+        if hasattr(v, "iloc"):
+            return v.iloc[-1]
+        if hasattr(v, "__len__") and not isinstance(v, (str, dict)):
+            return v[-1]
+        return v
 
     for reg in ["high_liq", "low_liq", "mixed"]:
         df = make_microstructure_df(80, regime=reg)
@@ -79,39 +91,39 @@ def main():
         # Point 17
         raw_spread = 0.0015
         final17 = compute_point_17_override(raw_spread, df, symbol, engine=engine)
-        print(f"  P17 spread: raw={raw_spread:.5f} -> final={final17:.5f}")
+        print(f"  P17 spread: raw={raw_spread:.5f} -> final={to_scalar(final17):.5f}")
 
         # Point 19
         raw_wick = 0.65
         final19 = compute_point_19_override(raw_wick, df, symbol, engine=engine)
-        print(f"  P19 wick:   raw={raw_wick:.3f} -> final={final19:.4f}")
+        print(f"  P19 wick:   raw={raw_wick:.3f} -> final={to_scalar(final19):.4f}")
 
         # Point 21
         raw_illiq_w = 0.8
         final21 = compute_point_21_override(raw_illiq_w, df, symbol, engine=engine)
-        print(f"  P21 illiq:  raw={raw_illiq_w:.3f} -> final={final21:.4f}")
+        print(f"  P21 illiq:  raw={raw_illiq_w:.3f} -> final={to_scalar(final21):.4f}")
 
         # Point 22
         raw_abs = 0.15
         final22 = compute_point_22_override(raw_abs, df, symbol, engine=engine)
-        print(f"  P22 absorp: raw={raw_abs:.3f} -> final={final22:.4f}")
+        print(f"  P22 absorp: raw={raw_abs:.3f} -> final={to_scalar(final22):.4f}")
 
         # Point 25
         raw_lam = 0.12
         final25 = compute_point_25_override(raw_lam, df, symbol, engine=engine)
-        print(f"  P25 lambda: raw={raw_lam:.3f} -> final={final25:.4f}")
+        print(f"  P25 lambda: raw={raw_lam:.3f} -> final={to_scalar(final25):.4f}")
 
         # Point 26
         raw_prox = 0.35
         final26 = compute_point_26_override(raw_prox, df, symbol, distance=1.2, engine=engine)
-        print(f"  P26 prox:   raw={raw_prox:.3f} -> final={final26:.5f}")
+        print(f"  P26 prox:   raw={raw_prox:.3f} -> final={to_scalar(final26):.5f}")
 
     # Low data test
     print("\n--- Low data fallback (P17 on n=12) ---")
     short_df = make_microstructure_df(12, regime="low_liq")
     sraw = 0.002
     sval = compute_point_17_override(sraw, short_df, "MICRO_LOW", engine=engine)
-    print(f"  short raw={sraw:.5f} -> P17={sval:.5f}")
+    print(f"  short raw={sraw:.5f} -> P17={to_scalar(sval):.5f}")
 
     print("\n" + "=" * 85)
     print("Validation complete. Differences visible across liquidity regimes.")

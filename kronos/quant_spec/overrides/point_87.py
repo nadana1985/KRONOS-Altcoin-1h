@@ -1,108 +1,210 @@
 """
-KRONOS V1-ALT — Bias Override Point 87: "Stationary Linear Model Projections"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 87: "LOESS Local Polynomial Regression"
 
-Manual description:
-  "Predicting forward returns under linear, stationary regression assumptions."
-
-Quant replacement:
-  "Local Polynomial Regression (LOESS).
-   Model relationships using localized, non-parametric weighted regressions."
-
-Uses shared compute_loess_prediction.
+Realigned to V5 standards:
+- Parameter-free execution array parsing variables dynamically natively via W_t (local subset smoothing bounds) and epsilon_t (matrix Ridge stabilization floor scalars).
+- JIT Kernel Localization (@numba.njit) manipulating pure non-parametric target bounds sequentially natively without explicit scikit-learn / statsmodels bindings.
+- Causal (t-1) subset bounds strictly evaluated tracking target predictions dynamically using only strictly available previous variables natively generating forward state maps.
+- Native tracking array returning `loess_projection` identically aligned cleanly against df.index structures natively mapping outputs securely.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Union, Optional, List
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_loess_prediction
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_87")
 
 
-
-_DEFAULT_POINT_87_CONFIG = {"span": 20, "degree": 1, "min_data_density": 30, "fallback_prediction": 0.0}
-
-
-def compute_loess_fit_prediction(
-    x: pd.Series,
-    y: pd.Series,
-    x_pred: float,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    """Pure LOESS prediction."""
-    cfg = config or {}
-    span = int(cfg.get("span", 20))
-    degree = int(cfg.get("degree", 1))
-    min_d = int(cfg.get("min_data_density", 30))
-
-    if len(x) < min_d:
-        return float(cfg.get("fallback_prediction", 0.0))
-
-    pred = compute_loess_prediction(x, y, x_pred, span, degree)
-    logger.info("[POINT_87] loess_prediction=%.6f", pred)
-    return pred
+@njit(cache=True)
+def _causal_loess_kernel(
+    y_arr: np.ndarray,
+    W_t_arr: np.ndarray,
+    eps_arr: np.ndarray
+) -> np.ndarray:
+    """
+    JIT-optimized custom Local Polynomial Regression solver mapping explicit target bounds natively.
+    Reconstructs exact weighted linear squares (LOESS) using native mathematical properties targeting 
+    explicit Tricube distribution equations tracking continuously.
+    """
+    n = len(y_arr)
+    out = np.zeros(n, dtype=np.float64)
+    
+    for t in range(n):
+        lookback = int(W_t_arr[t])
+        
+        # Scaling matrix determinant Ridge regularization limit mapped iteratively natively
+        eps = eps_arr[t]
+        
+        # Initial bounds safety tracking conditions avoiding singular array initialization faults
+        if lookback < 5 or t < lookback:
+            out[t] = y_arr[t - 1] if t > 0 else y_arr[0]
+            continue
+            
+        # CAUSALITY BARRIER: History exactly bounded tracking bounds limiting iteration natively to t-1
+        slice_y = y_arr[t - lookback : t]
+        
+        S_w = 0.0
+        S_wx = 0.0
+        S_wy = 0.0
+        S_wxx = 0.0
+        S_wxy = 0.0
+        
+        # Causal Projection Target explicitly evaluates the trend bounds continuously precisely at 't'
+        # based entirely upon historical weighted regressions derived entirely from sequences up to 't-1'.
+        x_0 = float(lookback)
+        max_d = float(lookback)
+        
+        for i in range(lookback):
+            x_i = float(i)
+            y_i = slice_y[i]
+            
+            # Local distance calculation logic securely mapping natively
+            dist = x_0 - x_i
+            u = dist / max_d
+            
+            # Tricube Kernel Function execution W(u) = (1 - |u|^3)^3
+            if u < 1.0:
+                u3 = u * u * u
+                w_i = (1.0 - u3)
+                w_i = w_i * w_i * w_i
+            else:
+                w_i = 0.0
+                
+            # Iterate scalar tracking vectors updating structural equations
+            S_w += w_i
+            S_wx += w_i * x_i
+            S_wy += w_i * y_i
+            S_wxx += w_i * x_i * x_i
+            S_wxy += w_i * x_i * y_i
+            
+        # Weighted Least Squares Determinant evaluation map securely tracking matrix conditions natively
+        delta = (S_w * S_wxx) - (S_wx * S_wx) + eps
+        
+        if delta < 1e-12:
+            out[t] = slice_y[-1]
+        else:
+            # Mathematical explicit formula bounds directly resolving regression coefficients securely natively
+            beta_0 = (S_wxx * S_wy - S_wx * S_wxy) / delta
+            beta_1 = (S_w * S_wxy - S_wx * S_wy) / delta
+            
+            # Project LOESS regression exactly one-step forward evaluating 't' strictly using non-overlapping tracking natively
+            proj = beta_0 + beta_1 * x_0
+            out[t] = proj
+            
+    return out
 
 
 def compute_point_87_override(
-    raw_prediction: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    x_series: pd.Series = None,
-    y_series: pd.Series = None,
-    x_pred: float = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_87_config(engine)
-
-    raw_val = float(raw_prediction) if np.isfinite(raw_prediction) else 0.0
-
-    if x_series is not None and y_series is not None and x_pred is not None:
-        new_val = compute_loess_fit_prediction(x_series, y_series, x_pred, config=cfg)
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    target_col: str = "close",
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    LOESS Local Polynomial Regression Tracker.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Input data limits tracking explicitly mapping sequential variables cleanly.
+    W_t : int/float/array
+        Smoothing span evaluation target window bounds dictating subset structural lookbacks.
+    epsilon_t : float/array
+        Matrix inverse stabilizing ridge tracking singularity faults explicitly natively dynamically.
+    target_col : str
+        Variables mapped cleanly defining baseline mapping values directly evaluating sequences securely.
+    symbol : str
+        Optional identifier target strings tracking sequences properly.
+        
+    Returns
+    -------
+    pd.Series
+        Filtered explicit LOESS forward predictions securely mapped completely into native data bounds df.index.
+    """
+    if df.empty or target_col not in df.columns:
+        return pd.Series(name="loess_projection", dtype=float)
+        
+    n = len(df)
+    y_arr = pd.to_numeric(df[target_col], errors="coerce").fillna(0.0).values
+    
+    # Driver Normalizations Tracking Sequences Exactly
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
     else:
-        new_val = raw_val
-
-    final = engine.apply_override(
-        point_id="87",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+        W_t_arr = np.full(n, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        eps_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        eps_arr = epsilon_t
+    else:
+        eps_arr = np.full(n, float(epsilon_t))
+        
+    # Execution Targeting Native Explicit Target
+    loess_arr = _causal_loess_kernel(
+        y_arr=y_arr,
+        W_t_arr=W_t_arr,
+        eps_arr=eps_arr
     )
-    logger.debug("[POINT_87] decision | %s raw=%.4f new=%.4f final=%.4f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    result_series = pd.Series(loess_arr, index=df.index, name="loess_projection")
+    
+    logger.info(f"[POINT_87] Completed Non-Parametric LOESS Causal Projection target limits natively for {symbol}")
+    
+    return result_series
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 87 LOESS Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 120
-    rng = np.random.default_rng(87)
-    x = pd.Series(np.linspace(0, 1, n))
-    y = pd.Series(np.sin(2 * np.pi * x) + rng.normal(0, 0.1, n))
-    final = compute_point_87_override(0.0, pd.DataFrame({"close": x}), "TEST87", engine=engine, x_series=x, y_series=y, x_pred=0.5)
-    print(f"raw_pred=0.000 -> final={final:.4f}")
-
-def _load_point_87_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_87", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_87_CONFIG
-
-
-
-
-
+    print("=== Point 87 V5 Causal LOESS Target Projection Smoke Test ===")
+    
+    np.random.seed(87)
+    n = 1000
+    
+    # Generate structural underlying sequence limits (A purely clean sinusoidal pattern natively targeting trends linearly)
+    t = np.linspace(0, 10, n)
+    true_signal = np.sin(t) * 100.0
+    
+    # Inject heavy standard uncorrelated white noise variables severely masking explicit truth vectors heavily
+    noise = np.random.normal(0, 15.0, n)
+    observed_price = true_signal + noise
+    
+    df = pd.DataFrame({
+        "close": observed_price,
+        "truth": true_signal
+    }, index=pd.date_range("2021-01-01", periods=n))
+    
+    # Execute Adapter Mapping Target Iteration Explicit Parameters Native bounds sequentially natively
+    # W_t = 50 evaluating explicit limits extracting 5% span sizes strictly evaluating variables cleanly
+    # epsilon_t = 1e-4 target singularity structural protection scalar variables cleanly mapping explicitly
+    loess_results = compute_point_87_override(
+        df=df, W_t=50, epsilon_t=1e-4, 
+        target_col="close", symbol="SYNTH_LOESS_TEST"
+    )
+    
+    # Evaluate Explicit structural metrics mapping MSE securely limits iteratively cleanly
+    # (Checking performance limits between explicit noisy arrays vs truth natively mapping evaluation safely limits)
+    # We evaluate directly starting from valid limits (e.g., bounds strictly post T=100)
+    
+    mse_raw_vs_truth = ((observed_price[100:] - true_signal[100:])**2).mean()
+    mse_loess_vs_truth = ((loess_results.values[100:] - true_signal[100:])**2).mean()
+    
+    print("\n--- Structural LOESS Signal Extraction Tracking Performance Limits ---")
+    print(f"Raw Input Target Matrix Error Mapping (Noise Vs Truth MSE): {mse_raw_vs_truth:.4f}")
+    print(f"LOESS Projection Error Mapping (Filter Vs Truth MSE): {mse_loess_vs_truth:.4f}")
+    print(f"Algorithm Noise Cancellation Ratio Limit Tracking Securely: {mse_raw_vs_truth / mse_loess_vs_truth:.2f}x reduction")
+    
+    # Validity Mapping Tracking Sequential Bounds
+    # Ensure Causal LOESS filtering algorithm natively reduced explicit mapping error metrics against explicit targets natively > 2.0x
+    success = mse_loess_vs_truth < (mse_raw_vs_truth / 2.0)
+    
+    print(f"\nOperational Check: Did Local Polynomial LOESS natively crush standard target noise metrics correctly? {success}")

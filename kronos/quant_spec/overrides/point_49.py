@@ -1,114 +1,96 @@
 """
-KRONOS V1-ALT — Bias Override Point 49: "Overnight Gap Blindness"
-
-Manual description:
-  "Classical range estimators (e.g., Parkinson) ignore price gaps occurring between
-   adjacent sessional candles."
-
-Quant replacement:
-  "Garman-Klass Volatility Estimator with Overnight Corrections. Estimate volatility
-   incorporating opening jumps: sigma_GK^2 = 1/W * sum [a * (ln(O_i/C_{i-1}))^2 + (1-a) * (0.5*(ln(H_i/L_i))^2 - (2*ln(2)-1)*(ln(C_i/O_i))^2 ) ]."
-
-Uses shared compute_garman_klass_vol.
+Point 49: Asymmetric Sign-Information Logarithmic Scale Normalizer
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
 
+import numba
 import numpy as np
 import pandas as pd
 
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_garman_klass_vol, compute_close_to_close_vol
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+_logger = logging.getLogger("kronos.bias_override.point_49")
 
-logger = logging.getLogger("kronos.bias_override.point_49")
+@numba.njit(cache=True)
+def _compute_asym_z_score(
+    r: np.ndarray,
+    w_arr: np.ndarray,
+    eps_arr: np.ndarray,
+    eps_min: float
+) -> np.ndarray:
+    n = len(r)
+    z_asym = np.zeros(n, dtype=np.float64)
 
+    for t in range(n):
+        w = w_arr[t]
+        eps = eps_arr[t]
 
+        # 1. Structural Boundary Exit
+        if t < w:
+            z_asym[t] = 0.0
+            continue
 
-_DEFAULT_POINT_49_CONFIG = {"vol_window": 20, "gk_overnight_weight": 0.5, "min_data_density": 50, "fallback_vol": 0.01}
+        # 2. STRICT CAUSALITY BARRIER: Evaluate strictly on r[t-w : t-1]
+        start_idx = t - w
+        end_idx = t - 1
 
+        r_slice = r[start_idx : end_idx + 1]
+        
+        sum_pos_sq = 0.0
+        sum_neg_sq = 0.0
+        n_up = 0.0
+        n_down = 0.0
+        
+        for val in r_slice:
+            if val > 0:
+                sum_pos_sq += val * val
+                n_up += 1.0
+            elif val < 0:
+                sum_neg_sq += val * val
+                n_down += 1.0
+                
+        var_up = sum_pos_sq / max(n_up, 1.0)
+        var_down = sum_neg_sq / max(n_down, 1.0)
+        
+        denom_up = np.sqrt(var_up) + max(eps, eps_min)
+        denom_down = np.sqrt(var_down) + max(eps, eps_min)
+        
+        abs_r_t = np.abs(r[t])
+        log_r_t = np.log(1.0 + abs_r_t)
+        
+        if r[t] > 0:
+            z_asym[t] = log_r_t / max(denom_up, eps_min)
+        elif r[t] < 0:
+            z_asym[t] = -log_r_t / max(denom_down, eps_min)
+        else:
+            z_asym[t] = 0.0
 
-def compute_garman_klass_volatility(
-    open_: pd.Series, high: pd.Series, low: pd.Series, close: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    cfg = config or {}
-    w = int(cfg.get("vol_window", 20))
-    a = float(cfg.get("gk_overnight_weight", 0.5))
-    min_d = int(cfg.get("min_data_density", 50))
-    fb = float(cfg.get("fallback_vol", 0.01))
-
-    if len(close) < min_d:
-        return fb
-    pc = close.shift(1)
-    vol = compute_garman_klass_vol(open_, high, low, close, pc, w, a)
-    if not np.isfinite(vol) or vol <= 0:
-        vol = fb
-    logger.info("[POINT_49] garman_klass | a=%.2f w=%d -> vol=%.5f", a, w, vol)
-    return float(vol)
-
+    return z_asym
 
 def compute_point_49_override(
-    raw_vol: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_49_config(engine)
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    target_col: str = "close",
+    symbol: str = ''
+) -> pd.Series:
+    """
+    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    """
+    N = len(df)
 
-    o = pd.to_numeric(df.get("open", df.get("close")), errors="coerce")
-    h = pd.to_numeric(df.get("high"), errors="coerce")
-    l = pd.to_numeric(df.get("low"), errors="coerce")
-    c = pd.to_numeric(df.get("close"), errors="coerce")
+    w_arr = np.clip(W_t.astype(int), 2, N)
+    eps_arr = np.maximum(epsilon_t.astype(float), 1e-15)
 
-    raw_val = float(raw_vol) if np.isfinite(raw_vol) else compute_close_to_close_vol(c, int(cfg.get("vol_window", 20)))
-    new_val = compute_garman_klass_volatility(o, h, l, c, config=cfg)
+    close = df[target_col].values.astype(float)
+    close = np.nan_to_num(close, nan=1e-12)
 
-    final = engine.apply_override(
-        point_id="49",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
-    )
-    logger.debug("[POINT_49] decision | %s raw=%.5f new=%.5f final=%.5f", symbol, raw_val, new_val, final)
-    return float(final)
+    # Compute log returns R_t
+    r = np.zeros(N)
+    r[1:] = np.log(close[1:] / np.maximum(close[:-1], 1e-12))
+    
+    z_asym = _compute_asym_z_score(r, w_arr, eps_arr, 1e-12)
 
-
-if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 49 GK Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 80
-    rng = np.random.default_rng(49)
-    rets = rng.normal(0.0002, 0.007, n)
-    c = 100 * np.exp(np.cumsum(rets))
-    # Simulate gaps
-    gap = rng.normal(0, 0.003, n)
-    o = c * (1 + gap)
-    h = np.maximum(c, o) * (1 + rng.uniform(0, 0.004, n))
-    l = np.minimum(c, o) * (1 - rng.uniform(0, 0.004, n))
-    df = pd.DataFrame({"open": o, "high": h, "low": l, "close": c})
-    raw = 0.01
-    final = compute_point_49_override(raw, df, "TEST49", engine=engine)
-    print(f"raw={raw:.4f} -> final={final:.4f}")
-
-def _load_point_49_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_49", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_49_CONFIG
-
-
-
-
-
+    # 5. Transport Boundary: cast back to pd.Series strictly aligned to df.index
+    return pd.Series(z_asym, index=df.index, name="z_asym")

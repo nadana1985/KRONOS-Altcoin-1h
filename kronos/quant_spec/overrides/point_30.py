@@ -1,58 +1,48 @@
 """
 Point 30: Sessional Liquidity Cluster Rigidities - HDBSCAN-Density Liquidity Clustering
 (Optimized NumPy Implementation)
-
-Destroys rigid, static support/resistance rounding proxies. Maps localized high-density 
-Gaussian volume nodes into continuous adaptive structural clusters utilizing a highly optimized 
-1D Density-Based Spatial Clustering engine natively in NumPy to extract real-time market medoids.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Union, Optional, Any
+from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
 
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
 _logger = logging.getLogger("kronos.bias_override.point_30")
+
+_DEFAULT_CONFIG = {
+    "W": 100,
+    "min_samples": 5,
+    "eps_scale": 0.1,
+    "volume_col": "volume",
+    "epsilon": 1e-12
+}
+
+
+def _load_point_30_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_30", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_hdbscan_liquidity_clusters(
     close: Union[pd.Series, np.ndarray],
     volume: Union[pd.Series, np.ndarray],
-    W: int = 100,
-    min_samples: int = 5,
-    eps_scale: float = 0.1
+    W: int = _DEFAULT_CONFIG["W"],
+    min_samples: int = _DEFAULT_CONFIG["min_samples"],
+    eps_scale: float = _DEFAULT_CONFIG["eps_scale"],
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> pd.Series:
     """
     Extracts explicit unsupervised microstructural key levels natively out-of-sample.
-    
-    MATHEMATICAL SPECIFICATION:
-    1. Isolates spatial coordinates (prices) where V_t > median(V_[t-W : t-1]).
-    2. Calculates a mutual reachability distance boundary (eps) using scaled standard deviation.
-    3. Executes a fast 1D Density-Based Clustering emulation splitting points by gap bounds.
-    4. Extracts the median (medoid) of the cluster containing the maximum trapped volume.
-    5. STRICT CAUSALITY BARRIER: Coordinates, cluster fits, and median extraction execute
-       exclusively over the explicitly closed historical block ending strictly at 't-1'.
-       
-    Parameters
-    ----------
-    close : array-like
-        Historical Close prices (C_t).
-    volume : array-like
-        Total Base Volume mapping structural flow natively.
-    W : int
-        Lookback anchoring the Gaussian KDE baseline window constraint.
-    min_samples : int
-        Absolute minimum point density required to formally declare an execution cluster.
-    eps_scale : float
-        Dynamic multiplier controlling the mutual reachability separation gap.
-        
-    Returns
-    -------
-    pd.Series
-        Continuous 1D feature mapping extracting exact structural target medoids (Slot 30).
     """
     is_series = isinstance(close, pd.Series)
     index = close.index if is_series else None
@@ -64,54 +54,40 @@ def compute_hdbscan_liquidity_clusters(
     if N == 0:
         return pd.Series(dtype=float, index=index, name="liquidity_cluster_medoid")
         
-    # Allocate explicit sequential medoid mapping boundaries natively
     medoids = np.empty(N, dtype=float)
-    medoids[0] = C[0]  # Safe neutral baseline fallback
+    medoids[0] = C[0]
     
-    # Execute highly optimized 1D NumPy Density sequence evaluating boundaries explicitly
     for t in range(1, N):
         start_idx = max(0, t - W)
         
-        # STRICT CAUSALITY BARRIER: Data sliced ends perfectly at 't' natively equivalent 
-        # to [t-W : t-1] isolating the vector completely out-of-sample natively.
         c_win = C[start_idx:t]
         v_win = V[start_idx:t]
         
-        # Baseline threshold extracting high-density Gaussian equivalent nodes safely
         median_v = np.median(v_win)
         
-        # Isolate the exact spatial coordinates actively exceeding baseline density
         mask = v_win > median_v
         active_c = c_win[mask]
         active_v = v_win[mask]
         
-        # Fallback organically if spatial consolidation nodes lack fundamental density
         if len(active_c) < min_samples:
             medoids[t] = medoids[t - 1]
             continue
             
-        # 1. Dynamic core radius mutual reachability bounds (eps)
-        # Prevents absolute flat vectors crashing mathematical isolation parameters natively
-        eps = np.std(c_win) * eps_scale + 1e-8
+        eps_reach = np.std(c_win) * eps_scale + eps
         
-        # 2. Fast 1D DBSCAN / HDBSCAN-Density Matrix Emulation (O(M log M))
-        # Massively out-performs standard sklearn models by exploiting strict 1D geometry
         sort_idx = np.argsort(active_c)
         c_sorted = active_c[sort_idx]
         v_sorted = active_v[sort_idx]
         
-        # Extract explicit spatial boundaries isolating coordinate clusters organically
         gaps = np.diff(c_sorted)
-        split_indices = np.where(gaps > eps)[0] + 1
+        split_indices = np.where(gaps > eps_reach)[0] + 1
         
         c_clusters = np.split(c_sorted, split_indices)
         v_clusters = np.split(v_sorted, split_indices)
         
-        # 3. Microstructural Key Level Extraction
         best_medoid = np.nan
         max_vol = -1.0
         
-        # Evaluate valid clusters organically isolating the primary structural execution vector
         for c_cl, v_cl in zip(c_clusters, v_clusters):
             if len(c_cl) >= min_samples:
                 vol_sum = np.sum(v_cl)
@@ -119,46 +95,99 @@ def compute_hdbscan_liquidity_clusters(
                     max_vol = vol_sum
                     best_medoid = np.median(c_cl)
                     
-        # 4. Sequential Memory Lock mapping defaults smoothly
         if np.isnan(best_medoid):
             medoids[t] = medoids[t - 1]
         else:
             medoids[t] = best_medoid
             
-    # Clean floating boundaries strictly safeguarding output matrices organically
     medoids = np.nan_to_num(medoids, nan=C[0])
     
     return pd.Series(medoids, index=index, name="liquidity_cluster_medoid")
 
 
 def compute_point_30_override(
-    df: pd.DataFrame,
-    volume_col: str = "volume",
-    W: int = 100,
-    min_samples: int = 5,
-    eps_scale: float = 0.1,
-    engine: Optional[Any] = None,
-    symbol: str = ''
-) -> pd.Series:
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    volume_col: Optional[str] = None,
+    W: Optional[int] = None,
+    min_samples: Optional[int] = None,
+    eps_scale: Optional[float] = None,
+    *args,
+    **kwargs
+) -> Union[pd.Series, Dict[str, Any], Any]:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Extracts actual unsupervised structural medoids directly overriding rigid limit logic natively.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = 0.0
+    else:
+        df_in = df
+        raw_val = raw_value if raw_value is not None else 0.0
+
+    cfg = _load_point_30_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    vol_name = volume_col if volume_col is not None else cfg["volume_col"]
+    w_val = W if W is not None else int(cfg["W"])
+    min_samp = min_samples if min_samples is not None else int(cfg["min_samples"])
+    scale_eps = eps_scale if eps_scale is not None else float(cfg["eps_scale"])
+    eps = float(cfg["epsilon"])
+
     try:
-        req_cols = ["close", volume_col]
-        missing = [c for c in req_cols if c not in df.columns]
+        if df_in is None:
+            fallback_res = float(raw_val)
+            if engine is not None:
+                return engine.apply_override(point_id="30", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
+
+        col_to_use = vol_name if vol_name in df_in.columns else "volume"
+        req_cols = ["close", col_to_use]
+        missing = [c for c in req_cols if c not in df_in.columns]
         
         if missing:
             raise ValueError(f"Missing required columns for Point 30: {missing}")
             
-        return compute_hdbscan_liquidity_clusters(
-            close=df["close"],
-            volume=df[volume_col],
-            W=W,
-            min_samples=min_samples,
-            eps_scale=eps_scale
+        result = compute_hdbscan_liquidity_clusters(
+            close=df_in["close"],
+            volume=df_in[col_to_use],
+            W=w_val,
+            min_samples=min_samp,
+            eps_scale=scale_eps,
+            eps=eps
         )
+        
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="30",
+                raw_value=float(raw_val),
+                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(raw_value, (pd.Series, np.ndarray)):
+                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="liquidity_cluster_medoid")
+            return final
+            
+        return {"override": result, "diagnostics": diagnostics}
     except Exception as e:
         _logger.error(f"[POINT_30] HDBSCAN Liquidity Clustering failed for {symbol}: {e}")
-        # Fail-safe: Returns neutral contemporary close explicitly avoiding boundary failures
-        return pd.Series(df["close"], index=df.index, name="liquidity_cluster_medoid")
+        fallback_res = pd.Series(df_in["close"], index=df_in.index, name="liquidity_cluster_medoid") if df_in is not None else np.array([])
+        if engine is not None:
+            return engine.apply_override(
+                point_id="30",
+                raw_value=float(raw_val),
+                override_value=float(df_in["close"].iloc[-1]) if df_in is not None and len(df_in) > 0 else float(raw_val),
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}

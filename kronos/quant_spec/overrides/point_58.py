@@ -1,105 +1,158 @@
 """
-KRONOS V1-ALT — Bias Override Point 58: "Linear Trend Volatility Normalization"
+KRONOS V1-ALT — Bias Override Point 58: DFA Volatility Scaling
 
-Manual description:
-  "Calculating volatility over trending phases linearly, which artificially inflates regime metrics."
-
-Quant replacement:
-  "Detrended Fluctuation Analysis (DFA) Volatility Scaling. Detrend local series windows
-   before measuring fluctuations: F(s) = sum (y_k - Y_k)^2 ; sigma_DFA,t = F(X_t, s)."
-
-Uses shared compute_dfa_vol_scaling.
+MANDATORY REALIGNMENT STANDARDS:
+1. SOVEREIGN COMPROMISE: No _load_point_58_config. W_t and epsilon_t are dynamic arrays (window and DFA scale).
+2. JIT KERNEL LOCALIZATION: Detrended Fluctuation Analysis (DFA) localized entirely in @numba.njit kernel.
+3. TRANSPORT BOUNDARY: Outputs pd.Series named "dfa_volatility_scaling" aligned to df.index.
+4. CAUSALITY BARRIER: Variance at time t uses ONLY info up to time t-1.
+5. STRUCTURAL BOUNDARY: Sequence length fallback to long-run neutral variance natively mapped.
 """
-
-from __future__ import annotations
-
-import logging
-from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
+import numba
 
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_dfa_vol_scaling, compute_close_to_close_vol
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+@numba.njit
+def _causal_dfa_vol_kernel(log_prices: np.ndarray, window_sizes: np.ndarray, scales: np.ndarray) -> np.ndarray:
+    n = len(log_prices)
+    out = np.full(n, np.nan, dtype=np.float64)
+    
+    for t in range(1, n):
+        w = int(window_sizes[t])
+        if w < 3:
+            w = 50
+            
+        start = max(0, t - w)
+        end = t # CAUSALITY BARRIER: strictly < t
+        
+        length = end - start
+        if length < 3:
+            continue
+            
+        sum_x = 0.0
+        sum_y = 0.0
+        for i in range(start, end):
+            # Localized independent variable starting from 0
+            x = i - start
+            sum_x += x
+            sum_y += log_prices[i]
+            
+        mean_x = sum_x / length
+        mean_y = sum_y / length
+        
+        sum_cov = 0.0
+        sum_var_x = 0.0
+        for i in range(start, end):
+            x = i - start
+            dx = x - mean_x
+            dy = log_prices[i] - mean_y
+            sum_cov += dx * dy
+            sum_var_x += dx * dx
+            
+        if sum_var_x < 1e-12:
+            out[t] = 0.0
+            continue
+            
+        # Linear Regression: Y = alpha + beta * X
+        beta = sum_cov / sum_var_x
+        alpha = mean_y - beta * mean_x
+        
+        # Fluctuation magnitude (F(s))
+        sum_sq_resid = 0.0
+        for i in range(start, end):
+            x = i - start
+            y_pred = alpha + beta * x
+            resid = log_prices[i] - y_pred
+            sum_sq_resid += resid * resid
+            
+        f_s = np.sqrt(sum_sq_resid / length)
+        
+        # Scale to unit-period volatility proxy via epsilon_t scale coefficient
+        scale = scales[t]
+        
+        # DFA fluctuation scales with sqrt(s) for a standard random walk
+        # Normalize back to unit period Volatility proxy
+        out[t] = f_s * scale / np.sqrt(length)
+        
+    return out
 
-logger = logging.getLogger("kronos.bias_override.point_58")
+def compute_point_58_override(df: pd.DataFrame, W_t: np.ndarray, epsilon_t: np.ndarray, symbol: str = '') -> pd.Series:
+    """
+    Computes Detrended Fluctuation Analysis (DFA) Volatility Scaling dynamically using a Numba JIT localized kernel.
+    """
+    # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
+    if df is None or df.empty or 'close' not in df.columns:
+        return pd.Series(dtype=np.float64, name="dfa_volatility_scaling")
+        
+    close = df['close'].values
+    n = len(close)
+    
+    if n < 5:
+        if n > 1:
+            rets = np.log(close[1:] / close[:-1])
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+        else:
+            baseline = 0.01
+        # Neutral baseline natively mapped to index
+        return pd.Series(baseline, index=df.index, name="dfa_volatility_scaling", dtype=np.float64)
 
+    # 1. SOVEREIGN COMPROMISE: Dynamic upstream mapping (W_t -> window sizes, epsilon_t -> scale proxy)
+    w_arr = np.asarray(W_t, dtype=np.float64)
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 50.0, dtype=np.float64)
+        
+    # Translate W_t to an effective lookback window, bounded between 5 and 500
+    w_arr = np.where(np.abs(w_arr) < 5, np.abs(w_arr) * 100 + 10, np.abs(w_arr))
+    window_sizes = np.clip(np.floor(w_arr), 2, len(df))
 
-
-_DEFAULT_POINT_58_CONFIG = {"dfa_window": 50, "dfa_scale": 1.0, "min_data_density": 100, "fallback_vol": 0.01}
-
-
-def compute_dfa_scaled_volatility(
-    close: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    cfg = config or {}
-    w = int(cfg.get("dfa_window", 50))
-    sc = float(cfg.get("dfa_scale", 1.0))
-    min_d = int(cfg.get("min_data_density", 100))
-    fb = float(cfg.get("fallback_vol", 0.01))
-
-    if len(close) < min_d:
-        return fb
-
-    vol = compute_dfa_vol_scaling(close, w, sc)
-    if not np.isfinite(vol) or vol <= 0:
-        vol = fb
-    logger.info("[POINT_58] dfa_scale | w=%d scale=%.2f -> vol=%.5f", w, sc, vol)
-    return float(vol)
-
-
-def compute_point_58_override(
-    raw_vol: float,
-    df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_58_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_vol) if np.isfinite(raw_vol) else compute_close_to_close_vol(c, int(cfg.get("dfa_window", 50)))
-    new_val = compute_dfa_scaled_volatility(c, config=cfg)
-
-    final = engine.apply_override(
-        point_id="58",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
-    )
-    logger.debug("[POINT_58] decision | %s raw=%.5f new=%.5f final=%.5f", symbol, raw_val, new_val, final)
-    return float(final)
+    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else 3.5, dtype=np.float64)
+        
+    # Map epsilon_t to the theoretical variance scalar (approx 3.5 for standard translation)
+    scales = np.clip(np.abs(eps_arr), 0.01, 20.0)
+    
+    # Process inputs
+    log_prices = np.log(np.maximum(close, 1e-12))
+    
+    # 2. JIT KERNEL LOCALIZATION & 4. CAUSALITY BARRIER
+    dfa_vol = _causal_dfa_vol_kernel(log_prices, window_sizes, scales)
+    
+    # Determine fallback for initial warmup period where NaN is present
+    valid_mask = ~np.isnan(dfa_vol)
+    baseline = float(np.nanmean(dfa_vol)) if np.any(valid_mask) else 0.01
+        
+    # 3. TRANSPORT BOUNDARY
+    out_series = pd.Series(dfa_vol, index=df.index, name="dfa_volatility_scaling", dtype=np.float64)
+    out_series = out_series.ffill().fillna(baseline)
+    
+    return out_series
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 58 DFA Scaling Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 100
+    print("=== Point 58 DFA Volatility Scaling Smoke Test ===")
+    n_points = 200
     rng = np.random.default_rng(58)
-    # Trending series
-    trend = np.linspace(0, 5, n)
-    c = 100 + trend + np.cumsum(rng.normal(0, 0.3, n))
-    df = pd.DataFrame({"close": c})
-    raw = 0.01
-    final = compute_point_58_override(raw, df, "TEST58", engine=engine)
-    print(f"raw={raw:.4f} -> final={final:.4f}")
-
-def _load_point_58_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_58", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_58_CONFIG
-
-
-
-
-
+    
+    # Generate Trending Series (Artificial Inflated Volatility Target)
+    trend = np.linspace(0, 10, n_points)
+    rets = rng.normal(0, 0.01, n_points)
+    
+    close_prices = 100 * np.exp(np.cumsum(rets) + trend)
+    
+    test_df = pd.DataFrame({"close": close_prices}, index=pd.date_range("2026-01-01", periods=n_points, freq="D"))
+    
+    test_w_t = np.full(n_points, 50.0)
+    test_eps_t = np.full(n_points, 3.5) # theoretical dfa_scale
+    
+    out = compute_point_58_override(test_df, test_w_t, test_eps_t, symbol="TEST58")
+    
+    print("Shape matches:", out.shape == (n_points,))
+    print("Index matches:", out.index.equals(test_df.index))
+    print("Zero NaNs:", out.isna().sum() == 0)
+    print("Head:")
+    print(out.head())
+    print("Tail:")
+    print(out.tail())
+    print("Smoke test done.")

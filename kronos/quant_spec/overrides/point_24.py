@@ -1,50 +1,44 @@
 """
 Point 24: Linear Order Flow Imbalance Persistence - Fractionally Differenced Order Flow Imbalance (FDOFI)
 (Vectorized Implementation)
-
-Replaces memoryless, stationary order-flow metrics with mathematically pure 
-Fractionally Differenced time-series expansions to natively preserve long-memory 
-institutional execution dependencies while maintaining absolute covariance stationarity.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Union, Optional, Any
+from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
 
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
 _logger = logging.getLogger("kronos.bias_override.point_24")
+
+_DEFAULT_CONFIG = {
+    "d": 0.45,
+    "W_expansion": 50,
+    "ofi_col": "trade_weighted_ofi",
+    "epsilon": 1e-12
+}
+
+
+def _load_point_24_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_24", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_fractionally_differenced_ofi(
     ofi_series: Union[pd.Series, np.ndarray],
-    d: float = 0.45,
-    W_expansion: int = 50
+    d: float = _DEFAULT_CONFIG["d"],
+    W_expansion: int = _DEFAULT_CONFIG["W_expansion"]
 ) -> pd.Series:
     """
     Computes Fractionally Differenced Order Flow Imbalance (FDOFI) natively via matrix multiplication.
-    
-    MATHEMATICAL SPECIFICATION:
-    1. (1 - L)^d * OFI_t = sum_{k=0}^{W_expansion - 1} ( w_k * OFI_{t-k} )
-    2. w_0 = 1.0, w_k = w_{k-1} * (k - 1 - d) / k
-    3. The recurrence inherently integrates the alternating binomial sign correctly.
-    4. STRICT CAUSALITY BARRIER: The convolution strictly maps [t - W + 1 : t] out-of-sample.
-    
-    Parameters
-    ----------
-    ofi_series : array-like
-        The raw Trade-Intensity Weighted OFI series computed natively in Point 13.
-    d : float
-        Fractional differencing degree parameter (0 < d < 1).
-    W_expansion : int
-        Truncation length for the binomial series expansion lookback.
-        
-    Returns
-    -------
-    pd.Series
-        Stationary long-memory feature array representing FDOFI_t.
     """
     is_series = isinstance(ofi_series, pd.Series)
     index = ofi_series.index if is_series else None
@@ -55,74 +49,141 @@ def compute_fractionally_differenced_ofi(
     if N == 0:
         return pd.Series(dtype=float, index=index, name="fractional_ofi")
         
-    # 1. Generate the Iterative Binomial Expansion Weights
-    # Matches: w_0 = 1.0, w_k = w_{k-1} * (k - 1 - d) / k
     w = np.zeros(W_expansion, dtype=float)
     w[0] = 1.0
     for k in range(1, W_expansion):
         w[k] = w[k - 1] * (k - 1.0 - d) / k
         
-    # 2. Extract strictly causal historical windows using NumPy Stride Tricks
-    # To evaluate the dot product sum(w_k * OFI_{t-k}), we need the window elements 
-    # to be aligned from OFI_{t} backward to OFI_{t-W+1}.
-    # The sliding window view natively produces [OFI_{t-W+1}, ..., OFI_{t}].
-    # By reversing the weight array from w[0]...w[W-1] to w[W-1]...w[0], 
-    # the continuous dot product handles the causal summation correctly.
-    
     safe_mean = np.mean(OFI) if N > 0 else 0.0
-    
-    # Pad leading elements safely to prevent early matrix destruction
     pad_OFI = np.pad(OFI, (W_expansion - 1, 0), mode='constant', constant_values=safe_mean)
-    
-    # Generate the causal [Time_T, W_expansion] matrices natively in C
     windows = np.lib.stride_tricks.sliding_window_view(pad_OFI, window_shape=W_expansion)
-    
-    # 3. Apply Sliding Expansion Memory Convolution natively
-    # windows shape is (N, W_expansion). 
-    # The inner array sequence is [OFI_{t-W+1}, ..., OFI_{t-1}, OFI_t]
-    # To match w_0 * OFI_t + w_1 * OFI_{t-1} + ..., we reverse the weight vector natively.
     w_reversed = w[::-1]
     
-    # Explicit high-performance Vectorized Convolution / Matrix dot product
     FDOFI_t = np.dot(windows, w_reversed)
-    
-    # Scrub outputs seamlessly from mathematical anomalies
     FDOFI_t = np.nan_to_num(FDOFI_t, nan=0.0, posinf=0.0, neginf=0.0)
     
     return pd.Series(FDOFI_t, index=index, name="fractional_ofi")
 
 
 def compute_point_24_override(
-    df: pd.DataFrame,
-    ofi_col: str = "trade_weighted_ofi",
-    d: float = 0.45,
-    W_expansion: int = 50,
-    engine: Optional[Any] = None,
-    symbol: str = ''
-) -> pd.Series:
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    ofi_col: Optional[str] = None,
+    d: Optional[float] = None,
+    W_expansion: Optional[int] = None,
+    *args,
+    **kwargs
+) -> Union[pd.Series, Dict[str, Any], Any]:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Enforces long-memory fractional preservation onto localized OFI execution matrices.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = 0.0
+    else:
+        df_in = df
+        raw_val = raw_value if raw_value is not None else 0.0
+
+    cfg = _load_point_24_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    col_name = ofi_col if ofi_col is not None else cfg["ofi_col"]
+    d_val = d if d is not None else float(cfg["d"])
+    w_exp = W_expansion if W_expansion is not None else int(cfg["W_expansion"])
+
     try:
-        if ofi_col not in df.columns:
-            # Native safe-guard fallback to computing Point 13 inline if matrix decoupled
+        if df_in is None:
+            fallback_res = float(raw_val)
+            if engine is not None:
+                final = engine.apply_override(point_id="24", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+                return {
+                    "d": d_val,
+                    "fdoi_latest": final,
+                    "override": fallback_res,
+                    "diagnostics": diagnostics
+                }
+            return {
+                "d": d_val,
+                "fdoi_latest": fallback_res,
+                "override": fallback_res,
+                "diagnostics": diagnostics
+            }
+
+        col_to_use = col_name if col_name in df_in.columns else "trade_weighted_ofi"
+        if col_to_use not in df_in.columns:
+            col_to_use = "ofi" if "ofi" in df_in.columns else col_to_use
+            
+        if col_to_use not in df_in.columns:
             from kronos.quant_spec.overrides.point_13 import compute_trade_intensity_weighted_imbalance
-            if "volume" in df.columns and "taker_buy_base_asset_volume" in df.columns and "number_of_trades" in df.columns:
+            if "volume" in df_in.columns and "taker_buy_base_asset_volume" in df_in.columns and "number_of_trades" in df_in.columns:
                 ofi_series = compute_trade_intensity_weighted_imbalance(
-                    df["volume"], df["taker_buy_base_asset_volume"], df["number_of_trades"]
+                    df_in["volume"], df_in["taker_buy_base_asset_volume"], df_in["number_of_trades"]
                 )
             else:
-                raise ValueError(f"Missing required OFI target column '{ofi_col}' or prerequisites for Point 24.")
+                raise ValueError(f"Missing required OFI target column '{col_name}' or prerequisites for Point 24.")
         else:
-            ofi_series = df[ofi_col]
+            ofi_series = df_in[col_to_use]
             
-        return compute_fractionally_differenced_ofi(
+        result = compute_fractionally_differenced_ofi(
             ofi_series=ofi_series,
-            d=d,
-            W_expansion=W_expansion
+            d=d_val,
+            W_expansion=w_exp
         )
+        
+        fdoi_latest = float(result.iloc[-1]) if len(result) > 0 else float(raw_val)
+        
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="24",
+                raw_value=float(raw_val),
+                override_value=fdoi_latest,
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(raw_value, (pd.Series, np.ndarray)):
+                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="fractional_ofi")
+            return {
+                "d": d_val,
+                "fdoi_latest": final,
+                "override": pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="fractional_ofi"),
+                "diagnostics": diagnostics
+            }
+            
+        return {
+            "d": d_val,
+            "fdoi_latest": fdoi_latest,
+            "override": result,
+            "diagnostics": diagnostics
+        }
     except Exception as e:
         _logger.error(f"[POINT_24] Fractionally Differenced OFI calculation failed for {symbol}: {e}")
-        # Fail-safe: Return a zeroed neutral memory array mapping safely on collapse
-        return pd.Series(0.0, index=df.index, name="fractional_ofi")
+        fallback_res = pd.Series(0.0, index=df_in.index, name="fractional_ofi") if df_in is not None else np.array([])
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="24",
+                raw_value=float(raw_val),
+                override_value=0.0,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+            return {
+                "d": d_val,
+                "fdoi_latest": final,
+                "override": fallback_res,
+                "diagnostics": {"status": "failed", "error": str(e)}
+            }
+        return {
+            "d": d_val,
+            "fdoi_latest": 0.0,
+            "override": fallback_res,
+            "diagnostics": {"status": "failed", "error": str(e)}
+        }

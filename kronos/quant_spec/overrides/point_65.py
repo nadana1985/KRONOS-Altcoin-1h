@@ -1,110 +1,187 @@
 """
-KRONOS V1-ALT — Bias Override Point 65: "Stationary Autoregressive Parameter Assumptions"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 65: "Kalman-Filter Dynamic AR Parameters"
 
-Manual description:
-  "Modeling returns using stationary autoregressive models."
-
-Quant replacement:
-  "Kalman-Filter Dynamic Autoregressive Parameters. Update AR parameters as state variables
-   using Kalman Filter updates: y_t = x_t * beta_t + epsilon."
-
-Uses shared compute_kalman_dynamic_ar.
+Realigned to V5 standards:
+- Parameter-free dynamic drivers (W_t, epsilon_t arrays)
+- JIT Kernel Localization (@numba.njit) for Kalman Filter state update equations
+- Causal (t-1) slicing strictly observed
+- Time-series return aligned to df.index
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_kalman_dynamic_ar
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_65")
 
 
-
-_DEFAULT_POINT_65_CONFIG = {"ar_order": 2, "process_noise": 0.01, "measurement_noise": 0.05, "min_data_density": 100, "fallback_ar_coeff": 0.1}
-
-
-def compute_dynamic_ar_params(
-    returns: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> dict:
-    """Pure Kalman-Filter dynamic AR estimation."""
-    cfg = config or {}
-    ar_order = int(cfg.get("ar_order", 2))
-    pn = float(cfg.get("process_noise", 0.01))
-    mn = float(cfg.get("measurement_noise", 0.05))
-    w = 100
-    min_d = int(cfg.get("min_data_density", 100))
-
-    if len(returns) < min_d:
-        return {"phis": [0.0] * ar_order, "resid_var": 1e-4}
-
-    result = compute_kalman_dynamic_ar(returns, ar_order, pn, mn, w)
-    logger.info("[POINT_65] kalman_ar | phis=%s resid_var=%.6f", result["phis"], result["resid_var"])
-    return result
+@njit(cache=True)
+def _causal_kalman_ar1_kernel(
+    y_arr: np.ndarray,
+    R_arr: np.ndarray,
+    Q_arr: np.ndarray
+) -> np.ndarray:
+    """
+    JIT-optimized causal recursive Kalman Filter tracking an AR(1) parameter.
+    
+    y_arr : measurement series (e.g. returns)
+    R_arr : measurement noise variance proxy (W_t)
+    Q_arr : process noise covariance matrix scaling (epsilon_t)
+    """
+    n = len(y_arr)
+    out_phi = np.zeros(n, dtype=np.float64)
+    
+    # Initialization
+    phi_hat = 0.0  # Initial AR(1) parameter guess
+    P = 1.0        # Initial state covariance
+    
+    for t in range(n):
+        # PREDICT PHASE for time t
+        # Predict state from previous update
+        phi_pred = phi_hat
+        # Predict covariance adding process noise
+        P_pred = P + Q_arr[t]
+        
+        # Causality Barrier: Output the predicted state for time t.
+        # This state prediction exclusively utilizes information terminating at t-1.
+        out_phi[t] = phi_pred
+        
+        # UPDATE PHASE (Ingests time t to prepare for t+1)
+        # Measurement Equation: y_t = phi_t * y_{t-1} + v_t
+        if t > 0:
+            y_obs = y_arr[t]
+            y_prev = y_arr[t-1]
+            
+            # Measurement Residual (Innovation)
+            residual = y_obs - (phi_pred * y_prev)
+            
+            # Innovation Covariance (S_t)
+            S_t = (y_prev ** 2) * P_pred + R_arr[t]
+            
+            if S_t > 1e-12:
+                # Kalman Gain (K_t)
+                K_t = (P_pred * y_prev) / S_t
+                
+                # State Update
+                phi_hat = phi_pred + K_t * residual
+                
+                # Covariance Update
+                P = (1.0 - K_t * y_prev) * P_pred
+            else:
+                phi_hat = phi_pred
+                P = P_pred
+        else:
+            phi_hat = phi_pred
+            P = P_pred
+            
+    return out_phi
 
 
 def compute_point_65_override(
-    raw_ar_coeff: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_65_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_ar_coeff) if np.isfinite(raw_ar_coeff) else float(cfg.get("fallback_ar_coeff", 0.1))
-
-    result = compute_dynamic_ar_params(c, config=cfg)
-    # Use sum of absolute AR coefficients as dynamic replacement
-    new_val = float(np.sum(np.abs(result["phis"]))) if result["phis"] else raw_val
-
-    final = engine.apply_override(
-        point_id="65",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+    W_t: Union[float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    target_col: str = "close",
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    Kalman-Filter Dynamic AR(1) Parameters.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Input DataFrame.
+    W_t : float/array
+        Measurement noise proxy (R).
+    epsilon_t : float/array
+        Process noise scaling (Q).
+    target_col : str
+        Target measurement column.
+    symbol : str
+        Optional identifier.
+        
+    Returns
+    -------
+    pd.Series
+        Dynamic AR(1) tracking parameter strictly aligned to df.index.
+    """
+    if df.empty or target_col not in df.columns:
+        return pd.Series(name="dynamic_ar_phi", dtype=float)
+        
+    n = len(df)
+    
+    # The AR(1) process tracks the serial correlation of returns
+    y_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
+    
+    # Driver Normalization
+    if isinstance(W_t, pd.Series):
+        R_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        R_arr = W_t
+    else:
+        R_arr = np.full(n, float(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        Q_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        Q_arr = epsilon_t
+    else:
+        Q_arr = np.full(n, float(epsilon_t))
+        
+    # Execute JIT Kalman Filter kernel
+    phi_arr = _causal_kalman_ar1_kernel(
+        y_arr=y_arr,
+        R_arr=R_arr,
+        Q_arr=Q_arr
     )
-    logger.debug("[POINT_65] decision | %s raw=%.4f new=%.4f final=%.4f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    # Transport boundary
+    result_series = pd.Series(phi_arr, index=df.index, name="dynamic_ar_phi")
+    logger.info(f"[POINT_65] Completed Kalman AR(1) tracking for {symbol}")
+    
+    return result_series
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 65 Kalman Dynamic AR Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 200
-    rng = np.random.default_rng(65)
-    # AR(1) with changing coefficient
+    print("=== Point 65 V5 Kalman AR(1) Smoke Test ===")
+    
+    np.random.seed(65)
+    n = 1000
+    
+    # Generate a synthetic AR(1) return path
+    # Regime 1: phi = 0.6 (momentum)
+    # Regime 2: phi = -0.4 (mean reversion)
+    
+    true_phi = np.zeros(n)
+    true_phi[:500] = 0.6
+    true_phi[500:] = -0.4
+    
     rets = np.zeros(n)
-    rets[0] = rng.normal(0, 0.01)
-    for i in range(1, n):
-        phi = 0.3 if i < 100 else 0.1
-        rets[i] = phi * rets[i-1] + rng.normal(0, 0.01)
-    df = pd.DataFrame({"close": 100 * np.exp(np.cumsum(rets))})
-    final = compute_point_65_override(0.3, df, "TEST65", engine=engine)
-    print(f"raw=0.3000 -> final={final:.4f}")
-
-def _load_point_65_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_65", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_65_CONFIG
-
-
-
-
-
+    for t in range(1, n):
+        rets[t] = true_phi[t] * rets[t-1] + np.random.normal(0, 0.01)
+        
+    prices = 100 * np.exp(np.cumsum(rets))
+    idx = pd.date_range("2021-01-01", periods=n)
+    df = pd.DataFrame({"close": prices}, index=idx)
+    
+    # Process Noise (Q) = epsilon_t, Measurement Noise (R) = W_t
+    # We expect the filter to adapt dynamically to the regime shift.
+    phi_series = compute_point_65_override(df, W_t=0.01**2, epsilon_t=1e-4, symbol="SYNTH")
+    
+    # Test convergence
+    # Slice the end of Regime 1
+    phi_regime_1 = phi_series.iloc[450:500].mean()
+    # Slice the end of Regime 2
+    phi_regime_2 = phi_series.iloc[950:1000].mean()
+    
+    print(f"Regime 1 True Phi: 0.6000 | Estimated Avg Phi: {phi_regime_1:.4f}")
+    print(f"Regime 2 True Phi: -0.4000 | Estimated Avg Phi: {phi_regime_2:.4f}")
+    
+    converged = abs(phi_regime_1 - 0.6) < 0.15 and abs(phi_regime_2 - (-0.4)) < 0.15
+    print(f"\nOperational Check: Did Kalman Filter successfully converge to latent AR(1) parameters? {converged}")

@@ -1,108 +1,190 @@
 """
-KRONOS V1-ALT — Bias Override Point 70: "Heavy-Tail Excess Kurtosis Ignorance"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 70: "Rolling Fisher Excess Kurtosis"
 
-Manual description:
-  "Ignoring changes in tail fatness, which leads to model failures during market crises."
-
-Quant replacement:
-  "Rolling Fisher Kurtosis Estimator. Track distribution fat-tailedness:
-   gamma_2,t = (1/W) * sum (r_i - mu)^4 / sigma^4 - 3."
-
-Uses shared compute_rolling_kurtosis.
+Realigned to V5 standards:
+- Parameter-free dynamic drivers (W_t, epsilon_t arrays)
+- JIT Kernel Localization (@numba.njit) for unbiased rolling fourth moment
+- Causal (t-1) slicing strictly observed
+- Time-series return aligned to df.index
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_rolling_kurtosis
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_70")
 
 
-
-_DEFAULT_POINT_70_CONFIG = {"kurt_window": 50, "min_data_density": 40, "fallback_kurt": 0.0}
-
-
-def compute_rolling_fisher_kurtosis(
-    close: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> float:
-    cfg = config or {}
-    w = int(cfg.get("kurt_window", 50))
-    min_d = int(cfg.get("min_data_density", 40))
-    fb = float(cfg.get("fallback_kurt", 0.0))
-
-    if len(close) < min_d:
-        logger.info("[POINT_70] insufficient data — fallback kurt %.3f", fb)
-        return fb
-
-    r = (close / close.shift(1) - 1.0).dropna()
-    kurt = compute_rolling_kurtosis(r, w)
-    if not np.isfinite(kurt):
-        kurt = fb
-    logger.info("[POINT_70] rolling_kurt | window=%d -> kurt=%.4f", w, kurt)
-    return float(kurt)
+@njit(cache=True)
+def _causal_fisher_excess_kurtosis_kernel(
+    y_arr: np.ndarray,
+    W_t_arr: np.ndarray,
+    eps_arr: np.ndarray
+) -> np.ndarray:
+    """
+    JIT-optimized causal rolling Fisher Excess Kurtosis kernel.
+    Calculates the adjusted unbiased estimator for sample excess kurtosis.
+    """
+    n_total = len(y_arr)
+    out = np.zeros(n_total, dtype=np.float64)
+    
+    for t in range(n_total):
+        lookback = int(W_t_arr[t])
+        epsilon_t = eps_arr[t]
+        
+        # Structural Boundary: Excess kurtosis mathematically requires n >= 4
+        # Also handles warm-up period safely
+        if lookback < 4 or t < lookback:
+            out[t] = 0.0
+            continue
+            
+        # Causality barrier: historical slice strictly up to t-1
+        slice_t = y_arr[t - lookback : t]
+        n = float(lookback)
+        
+        # Pass 1: Mean Calculation
+        mean_val = 0.0
+        for i in range(lookback):
+            mean_val += slice_t[i]
+        mean_val /= n
+        
+        # Pass 2: Variance Calculation
+        var_sum = 0.0
+        for i in range(lookback):
+            diff = slice_t[i] - mean_val
+            var_sum += diff * diff
+            
+        # Sample variance with Bessel's correction
+        var = var_sum / (n - 1.0)
+        
+        # Epsilon variance divisor floor check to prevent numerical blowup
+        if var < epsilon_t:
+            out[t] = 0.0
+            continue
+            
+        std = math.sqrt(var)
+        
+        # Pass 3: Fourth Moment Calculation
+        kurt_sum = 0.0
+        for i in range(lookback):
+            diff_std = (slice_t[i] - mean_val) / std
+            kurt_sum += diff_std * diff_std * diff_std * diff_std
+            
+        # Adjusted Fisher Excess Kurtosis Estimator
+        factor1 = (n * (n + 1.0)) / ((n - 1.0) * (n - 2.0) * (n - 3.0))
+        factor2 = (3.0 * (n - 1.0) * (n - 1.0)) / ((n - 2.0) * (n - 3.0))
+        
+        out[t] = (factor1 * kurt_sum) - factor2
+        
+    return out
 
 
 def compute_point_70_override(
-    raw_kurt: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_70_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    r = (c / c.shift(1) - 1.0).dropna()
-    raw_val = float(raw_kurt) if np.isfinite(raw_kurt) else float(r.tail(int(cfg.get("kurt_window", 50))).kurt() or 0.0)
-
-    new_val = compute_rolling_fisher_kurtosis(c, config=cfg)
-
-    final = engine.apply_override(
-        point_id="70",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    target_col: str = "close",
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    Rolling Fisher Excess Kurtosis (Adjusted Fourth Moment).
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Input data dataframe.
+    W_t : int/float/array
+        Dynamic lookback array driver.
+    epsilon_t : float/array
+        Numerical volatility safeguard variance floor driver.
+    target_col : str
+        Target column for return computation.
+    symbol : str
+        Optional asset identifier.
+        
+    Returns
+    -------
+    pd.Series
+        Series named "excess_kurtosis" strictly bound to df.index.
+    """
+    if df.empty or target_col not in df.columns:
+        return pd.Series(name="excess_kurtosis", dtype=float)
+        
+    n = len(df)
+    
+    # Extract returns to verify distributional tail-density
+    returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
+    
+    # Driver Normalization
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
+    else:
+        W_t_arr = np.full(n, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        eps_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        eps_arr = epsilon_t
+    else:
+        eps_arr = np.full(n, float(epsilon_t))
+        
+    # Execute Localized JIT Kernel
+    kurtosis_arr = _causal_fisher_excess_kurtosis_kernel(
+        y_arr=returns_arr,
+        W_t_arr=W_t_arr,
+        eps_arr=eps_arr
     )
-    logger.debug("[POINT_70] decision | %s raw=%.4f new=%.4f final=%.4f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    # Transport boundary
+    result_series = pd.Series(kurtosis_arr, index=df.index, name="excess_kurtosis")
+    logger.info(f"[POINT_70] Completed Fisher Excess Kurtosis Mapping for {symbol}")
+    
+    return result_series
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 70 Kurtosis Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 80
-    rng = np.random.default_rng(70)
-    rets = rng.normal(0.0005, 0.008, n)
-    rets[30:50] = rng.normal(0, 0.025, 20)  # fat tails
-    c = 100 * np.exp(np.cumsum(rets))
-    df = pd.DataFrame({"close": c})
-    raw = 2.5
-    final = compute_point_70_override(raw, df, "TEST70", engine=engine)
-    print(f"raw={raw:.3f} -> final={final:.3f}")
-
-def _load_point_70_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_70", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_70_CONFIG
-
-
-
-
-
+    print("=== Point 70 V5 Fisher Excess Kurtosis Smoke Test ===")
+    
+    np.random.seed(70)
+    n = 600
+    
+    # 1. Normal distribution (Expect Kurtosis ~ 0)
+    normal_rets = np.random.normal(0, 0.01, n)
+    
+    # 2. Laplace distribution (Expect Kurtosis ~ 3)
+    # Scale aligned to match normal volatility
+    laplace_rets = np.random.laplace(0, 0.01 / np.sqrt(2), n)
+    
+    # Sequence: 0-300 Normal Regime, 300-600 Laplace Regime
+    rets = np.zeros(n)
+    rets[:300] = normal_rets[:300]
+    rets[300:] = laplace_rets[300:]
+    
+    prices = 100 * np.exp(np.cumsum(rets))
+    idx_dt = pd.date_range("2021-01-01", periods=n)
+    df = pd.DataFrame({"close": prices}, index=idx_dt)
+    
+    # Execute Adapter with 100 period lookback
+    kurt_series = compute_point_70_override(df, W_t=100, epsilon_t=1e-8, symbol="SYNTH")
+    
+    # Evaluate fully entrenched normal segment (e.g. t=280)
+    normal_kurt = kurt_series.iloc[280]
+    
+    # Evaluate fully entrenched laplace segment (e.g. t=580)
+    laplace_kurt = kurt_series.iloc[580]
+    
+    print(f"Excess Kurtosis (Normal tracking, Target ~0): {normal_kurt:.4f}")
+    print(f"Excess Kurtosis (Laplace tracking, Target ~3): {laplace_kurt:.4f}")
+    
+    # Verification condition
+    success = (abs(normal_kurt) < 1.0) and (laplace_kurt > 1.0)
+    print(f"\nOperational Check: Did Excess Kurtosis successfully detect the heavy-tailed Laplace regime? {success}")

@@ -1,59 +1,50 @@
 """
 Point 05: Calendar-Time Rigidity Bias - Synthetic Quote Volume-Imbalance Aggregation
 (Vectorized Implementation)
-
-Replaces fixed chronological boundary sampling with a dynamic, density-driven lookback window.
-Clears rolling volume targets dynamically to equalize information density across 
-volatile liquidations and dead market sessions.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Union, Optional, Any
+from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_05")
+
+_DEFAULT_CONFIG = {
+    "M": 168,
+    "W_min": 2,
+    "W_max": 72,
+    "target_multiplier": 1.0,
+    "fallback_window": 24,
+    "volume_col": "quote_asset_volume",
+    "epsilon": 1e-12
+}
+
+
+def _load_point_05_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_05", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_dynamic_volume_density_windows(
     Q: Union[pd.Series, np.ndarray],
-    M: int = 168,
-    W_min: int = 2,
-    W_max: int = 72,
-    target_multiplier: float = 1.0,
-    fallback_window: int = 24
+    M: int,
+    W_min: int,
+    W_max: int,
+    target_multiplier: float,
+    fallback_window: int,
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> Union[pd.Series, np.ndarray]:
     """
     Computes dynamic window lengths W_t to clear rolling volume density targets.
-    
-    MATHEMATICAL SPECIFICATION:
-    1. Target_t = target_multiplier * median({Q_tau} for tau = t-M to t-1)
-    2. W_t = min{ k in N | sum_{i=0}^{k} Q_{t-i} >= Target_t }
-    3. STRICT CAUSALITY BARRIER: Median density anchor operates exclusively up to t-1.
-    4. BOUNDARY CLIPPING: W_t is explicitly bounded between [W_min, W_max].
-    
-    Parameters
-    ----------
-    Q : pd.Series or np.ndarray
-        The quote asset volume array (e.g., Binance kline Field 7).
-    M : int
-        Long-term sessional lookback anchor (e.g., 168 hours) to derive baseline median.
-    W_min : int
-        Minimum floor for the dynamic window.
-    W_max : int
-        Maximum ceiling for the dynamic window.
-    target_multiplier : float
-        Scaling factor for the median target (default 1.0).
-    fallback_window : int
-        Fallback window length for warm-up phases.
-        
-    Returns
-    -------
-    pd.Series or np.ndarray
-        Array of integer window lengths enforcing equal-information boundaries.
     """
     is_series = isinstance(Q, pd.Series)
     Q_s = pd.Series(Q) if not is_series else Q
@@ -61,7 +52,6 @@ def compute_dynamic_volume_density_windows(
     Q_arr = Q_s.to_numpy(dtype=float)
     N = len(Q_arr)
     
-    # Output array
     W_t = np.full(N, fallback_window, dtype=int)
     
     if N == 0:
@@ -69,47 +59,26 @@ def compute_dynamic_volume_density_windows(
             return pd.Series(W_t, index=Q_s.index, name="dynamic_window")
         return W_t
         
-    # 1. Strict Causality Target Calculation
-    # Median is computed exactly from t-M to t-1 via .shift(1)
     median_Q = Q_s.rolling(window=M, min_periods=1).median().shift(1).to_numpy()
-    
-    # Safe warm-up fill for early indices or absolute missing data
     safe_median = np.nanmedian(Q_arr) if N > 0 and not np.all(np.isnan(Q_arr)) else 1.0
     median_Q = np.nan_to_num(median_Q, nan=safe_median)
     
     Target_t = target_multiplier * median_Q
-    Target_t = np.maximum(Target_t, 1e-12)  # Prevent zero or negative volume targets
+    Target_t = np.maximum(Target_t, eps)
     
-    # 2. Vectorized Cumulative Sum Search
-    # We only need to search up to W_max. Pad the left side with zeros to form full W_max windows for all t.
     Q_padded = np.pad(Q_arr, (W_max - 1, 0), mode='constant', constant_values=0)
-    
-    # Extract sliding windows of size W_max -> shape (N, W_max)
     windows = np.lib.stride_tricks.sliding_window_view(Q_padded, window_shape=W_max)
-    
-    # Reverse the window axis so index 0 is Q_t, index 1 is Q_{t-1}, ..., up to Q_{t-W_max+1}
     windows_reversed = windows[:, ::-1]
     
-    # Compute the rolling accumulation sum_{i=0}^{k} Q_{t-i}
-    cumsum_Q = np.cumsum(windows_reversed, axis=1)  # shape (N, W_max)
-    
-    # Find the smallest k where the cumulative volume clears the dynamic Target_t
+    cumsum_Q = np.cumsum(windows_reversed, axis=1)
     condition = cumsum_Q >= Target_t[:, np.newaxis]
     
-    # np.argmax returns the first index 'k' where condition is True
     k_indices = np.argmax(condition, axis=1)
-    
-    # Handle cases where the target was never reached even at W_max
     target_reached = np.any(condition, axis=1)
     k_indices = np.where(target_reached, k_indices, W_max - 1)
     
-    # W_t is the length of the clearance sequence (k + 1)
     W_raw = k_indices + 1
-    
-    # 3. Apply explicit boundary clipping
     W_t = np.clip(W_raw, W_min, W_max).astype(int)
-    
-    # Strictly enforce warm-up fallback for t=0 (since shift(1) is NaN)
     W_t[0] = fallback_window
     
     if is_series:
@@ -118,34 +87,80 @@ def compute_dynamic_volume_density_windows(
 
 
 def compute_point_05_override(
-    df: pd.DataFrame,
-    W_base: int = 168,
-    W_min: int = 2,
-    W_max: int = 72,
-    target_multiplier: float = 1.0,
-    engine: Optional[Any] = None,
+    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
+    df: Optional[pd.DataFrame] = None,
     symbol: str = '',
-    volume_col: str = 'quote_asset_volume'
-) -> pd.Series:
+    engine: Optional[BiasOverrideEngine] = None,
+    **kwargs
+) -> Union[Dict[str, Any], Any]:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Ingests the Quote Asset Volume and strictly outputs dynamic information-density lookbacks.
+    Standardized entrypoint routing to Synthetic Quote Volume-Imbalance Aggregation.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        W_base_val = int(kwargs.get("W_base", _DEFAULT_CONFIG["M"]))
+    else:
+        df_in = df
+        W_base_val = int(raw_value) if raw_value is not None else int(kwargs.get("W_base", _DEFAULT_CONFIG["M"]))
+
+    cfg = _load_point_05_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    vol_col = kwargs.get("volume_col", cfg["volume_col"])
+    w_min_val = int(kwargs.get("W_min", cfg["W_min"]))
+    w_max_val = int(kwargs.get("W_max", cfg["W_max"]))
+    mult_val = float(kwargs.get("target_multiplier", cfg["target_multiplier"]))
+    fb_window = int(cfg["fallback_window"])
+    eps = float(cfg["epsilon"])
+
     try:
-        # Fallback to standard volume if quote_asset_volume is not present
-        col_to_use = volume_col if volume_col in df.columns else 'volume'
-        
-        if col_to_use not in df.columns:
+        if df_in is None:
+            raise ValueError("DataFrame input required for Point 05 dynamic lookback.")
+
+        col_to_use = vol_col if vol_col in df_in.columns else 'volume'
+        if col_to_use not in df_in.columns:
             raise ValueError(f"Volume column '{col_to_use}' missing from DataFrame.")
             
-        return compute_dynamic_volume_density_windows(
-            Q=df[col_to_use],
-            M=W_base,
-            W_min=W_min,
-            W_max=W_max,
-            target_multiplier=target_multiplier
+        result = compute_dynamic_volume_density_windows(
+            Q=df_in[col_to_use],
+            M=W_base_val,
+            W_min=w_min_val,
+            W_max=w_max_val,
+            target_multiplier=mult_val,
+            fallback_window=fb_window,
+            eps=eps
         )
+        
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="05",
+                raw_value=float(W_base_val),
+                override_value=result.iloc[-1] if hasattr(result, "iloc") else W_base_val,
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(np.full(len(df_in), final, dtype=int), index=df_in.index, name="dynamic_window")
+            
+        return {"override": result, "diagnostics": diagnostics}
     except Exception as e:
         _logger.error(f"[POINT_05] Synthetic Volume Aggregation failed for {symbol}: {e}")
-        # Fail-safe: return static maximum window to prevent OOM or logic failure
-        return pd.Series(W_max, index=df.index, name="dynamic_window")
+        fallback_val = pd.Series(w_max_val, index=df_in.index, name="dynamic_window") if df_in is not None else np.array([])
+        if engine is not None:
+            try:
+                return engine.apply_override(
+                    point_id="05",
+                    raw_value=float(W_base_val),
+                    override_value=w_max_val,
+                    df=df_in,
+                    symbol=symbol,
+                    error=str(e)
+                )
+            except Exception:
+                return fallback_val
+        return {"override": fallback_val, "diagnostics": {"status": "failed", "error": str(e)}}

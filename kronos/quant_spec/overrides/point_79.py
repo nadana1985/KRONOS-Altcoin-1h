@@ -1,112 +1,227 @@
 """
-KRONOS V1-ALT — Bias Override Point 79: "Point-in-Time Prediction Evaluation"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 79: "Combinatorial Purged and Embargoed Cross-Validation Matrix"
 
-Manual description:
-  "Backtesting models using simple point-in-time predictions."
-
-Quant replacement:
-  "Combinatorial Purged Cross-Validation (CPCV) Path Calculations. Test across combinations of historical blocks to generate a distribution of out-of-sample paths:
-   S = {Combinations of N blocks taken k at a time}."
-
-This returns (or operates on) a set of CPCV paths. The "value" can be the number of paths or a summary statistic from the paths.
-
-Uses shared generate_cpcv_paths.
+Realigned to V5 standards:
+- Parameter-free dynamic drivers (W_t, epsilon_t arrays) mapped precisely to local purge/embargo limits.
+- JIT Kernel Localization (@numba.njit) generating an N-choose-K CV fold block matrix with zero array-bloat.
+- Causal (t-1) slicing strictly observed via explicit index overlap checking.
+- Time-series return aligned to df.index
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional, List, Tuple
+from typing import Any, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import generate_cpcv_paths
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_79")
 
 
-
-_DEFAULT_POINT_79_CONFIG = {"n_blocks": 6, "k_test": 2, "embargo_window": 5, "min_data_density": 200, "n_paths_fallback": 10}
-
-
-def generate_cpcv_paths_for_data(
-    n_blocks: int,
-    k_test: int,
-    embargo: int = 0,
-    config: Optional[Dict[str, Any]] = None,
-) -> List[Tuple[List[int], List[int]]]:
-    """Pure CPCV path generator."""
-    cfg = config or {}
-    paths = generate_cpcv_paths(n_blocks, k_test)
-    # Note: full purging/embargo per path is applied in the calling evaluation harness using Point 35 logic.
-    logger.info("[POINT_79] cpcv_paths | n_blocks=%d k_test=%d -> %d paths", n_blocks, k_test, len(paths))
-    return paths
+@njit(cache=True)
+def _cpvc_kernel(
+    W_t_arr: np.ndarray,
+    eps_arr: np.ndarray,
+    n_samples: int,
+    N: int,
+    K: int
+) -> np.ndarray:
+    """
+    JIT-optimized Combinatorial Purged Cross-Validation generator.
+    Generates [N choose K] specific backtesting index matrices natively.
+    Applies Lopez de Prado's rigorous Purge and Embargo logic against serial correlation memory limits.
+    """
+    # 1. Determine Total Combinations: N! / (K! * (N-K)!)
+    num_combs = 1
+    for i in range(1, K + 1):
+        num_combs = num_combs * (N - i + 1) // i
+        
+    combs = np.zeros((num_combs, K), dtype=np.int32)
+    row = 0
+    # Bitmask permutation to extract valid combination groupings
+    for i in range(1 << N):
+        count = 0
+        for j in range(N):
+            if (i & (1 << j)):
+                count += 1
+        if count == K:
+            idx = 0
+            for j in range(N):
+                if (i & (1 << j)):
+                    combs[row, idx] = j
+                    idx += 1
+            row += 1
+            
+    # Target Matrix Output
+    # State Space: +1 (Test Block), -1 (Train Block), 0 (Purged/Embargoed Isolation Barrier)
+    out = np.zeros((n_samples, num_combs), dtype=np.int32)
+    
+    # 2. Sequential Block Sub-Division mapping
+    chunk_size = n_samples // N
+    block_starts = np.zeros(N, dtype=np.int32)
+    block_ends = np.zeros(N, dtype=np.int32)
+    
+    for i in range(N):
+        block_starts[i] = i * chunk_size
+        if i == N - 1:
+            block_ends[i] = n_samples - 1  # Capture final uneven remainder natively
+        else:
+            block_ends[i] = (i + 1) * chunk_size - 1
+            
+    # 3. Dynamic Purge and Embargo Index-Level Overlap Resolution
+    for c in range(num_combs):
+        test_blocks = combs[c]
+        
+        # Initialize default entire matrix to Train (-1)
+        for t in range(n_samples):
+            out[t, c] = -1
+            
+        # Re-assign designated testing block groupings (+1)
+        for tb in test_blocks:
+            t_start = block_starts[tb]
+            t_end = block_ends[tb]
+            for t in range(t_start, t_end + 1):
+                out[t, c] = 1
+                
+        # Sweep pass: Calculate serial-correlation boundary destruction
+        for t in range(n_samples):
+            if out[t, c] == -1:  # Process only active Train markers
+                for tb in test_blocks:
+                    t_start = block_starts[tb]
+                    t_end = block_ends[tb]
+                    
+                    # PURGE LOGIC: Check forward event horizon overlap.
+                    # Does the dynamic label generated strictly at time 't' stretch and leak into 't_start'?
+                    local_purge_horizon = int(W_t_arr[t])
+                    if t < t_start and (t + local_purge_horizon) >= t_start:
+                        out[t, c] = 0  # Drop (Purged)
+                        break
+                        
+                    # EMBARGO LOGIC: Check post-test serial memory digestion.
+                    # Does the training point sit too closely behind the end of the test group?
+                    local_embargo_width = int(eps_arr[t_end])
+                    if t > t_end and t <= (t_end + local_embargo_width):
+                        out[t, c] = 0  # Drop (Embargoed)
+                        break
+                        
+    return out
 
 
 def compute_point_79_override(
-    raw_n_paths: int,
-    n_blocks: int,
-    k_test: int,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> int:
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[int, float, np.ndarray, pd.Series],
+    n_splits: int = 5,
+    k_test: int = 2,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.DataFrame:
     """
-    Wrapper for Point 79.
-    raw_n_paths: number of paths from a naive (e.g. single walk-forward) approach.
-    Returns the number of CPCV paths (or a representative count) after engine decision.
+    Combinatorial Purged and Embargoed Cross-Validation Matrix.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Input targeted asset data.
+    W_t : int/float/array
+        Forward label event horizon window size defining Purge ranges.
+    epsilon_t : int/float/array
+        Embargo bar leakage block width eliminating post-test correlation.
+    n_splits : int
+        Total contiguous subsets array is shattered into (N).
+    k_test : int
+        Number of test blocks deployed in each permutation grouping (K).
+    symbol : str
+        Optional identifier.
+        
+    Returns
+    -------
+    pd.DataFrame
+        Combinatorial CV mapping matrix holding [-1: Train, 0: Drop, 1: Test] states aligned to df.index.
     """
-    if engine is None:
-        engine = BiasOverrideEngine()
-
-    cfg = _load_point_79_config(engine)
-    n_b = int(cfg.get("n_blocks", n_blocks))
-    k_t = int(cfg.get("k_test", k_test))
-    min_d = int(cfg.get("min_data_density", 200))
-    fb = int(cfg.get("n_paths_fallback", 10))
-
-    if len(df) < min_d:
-        logger.info("[POINT_79] insufficient data — fallback to %d paths", fb)
-        n_paths = fb
+    if df.empty:
+        return pd.DataFrame()
+        
+    n_samples = len(df)
+    
+    # Boundary integrity constraints
+    if n_splits < 2 or k_test >= n_splits or k_test < 1:
+        # Failsafe defaults safely passing straight index tracking matrix
+        return pd.DataFrame(-1, index=df.index, columns=["Fold_Fallback"])
+        
+    # Driver Normalization
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
     else:
-        paths = generate_cpcv_paths_for_data(n_b, k_t, config=cfg)
-        n_paths = len(paths)
-
-    final_n = engine.apply_override(
-        point_id="79",
-        raw_value=raw_n_paths,
-        override_value=n_paths,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+        W_t_arr = np.full(n_samples, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        eps_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        eps_arr = epsilon_t
+    else:
+        eps_arr = np.full(n_samples, int(epsilon_t))
+        
+    # Execute Localized CV Matrix Builder Kernel
+    cv_matrix = _cpvc_kernel(
+        W_t_arr=W_t_arr,
+        eps_arr=eps_arr,
+        n_samples=n_samples,
+        N=n_splits,
+        K=k_test
     )
-    logger.debug("[POINT_79] decision | %s raw_paths=%d cpcv_paths=%d final=%d", symbol, raw_n_paths, n_paths, int(final_n))
-    return int(final_n)
+    
+    # Transport boundary implementation
+    num_folds = cv_matrix.shape[1]
+    cv_cols = [f"Fold_{i+1}" for i in range(num_folds)]
+    
+    result_df = pd.DataFrame(cv_matrix, index=df.index, columns=cv_cols)
+    
+    logger.info(f"[POINT_79] Completed Combinatorial Purged CV Generation ({num_folds} folds) for {symbol}")
+    
+    return result_df
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 79 CPCV Paths Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 200
-    df = pd.DataFrame({"close": np.cumsum(np.random.randn(n))})
-    raw_paths = 5
-    final = compute_point_79_override(raw_paths, n_blocks=6, k_test=2, df=df, symbol="TEST79", engine=engine)
-    print(f"raw_paths={raw_paths} -> final_cpcv_paths={final}")
-
-def _load_point_79_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_79", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_79_CONFIG
-
-
-
-
-
+    print("=== Point 79 V5 Combinatorial Purged CV Smoke Test ===")
+    
+    n = 1000
+    idx_dt = pd.date_range("2021-01-01", periods=n)
+    df = pd.DataFrame({"dummy": np.random.randn(n)}, index=idx_dt)
+    
+    # Execute Adapter
+    # N = 5 splits (200 bars each)
+    # K = 2 test groups per fold (10 total combinatorial permutations)
+    # W_t = 15 (Purge the 15 bars directly prior to the test boundary)
+    # epsilon_t = 10 (Embargo the 10 bars directly succeeding the test boundary)
+    cv_results = compute_point_79_override(
+        df=df, W_t=15, epsilon_t=10, 
+        n_splits=5, k_test=2, symbol="SYNTH_CV_TEST"
+    )
+    
+    print("\n--- Structural Cross-Validation Boundary Verification (Fold 1) ---")
+    fold_1 = cv_results["Fold_1"]
+    
+    # Fold 1 should mathematically map to test blocks [0, 1] -> Indices 0 to 399
+    # The immediate embargo boundary therefore begins at index 400
+    test_block = fold_1.iloc[0:400]
+    embargo_block = fold_1.iloc[400:410]
+    train_block = fold_1.iloc[410:600]
+    
+    test_clean = (test_block == 1).all()
+    embargo_clean = (embargo_block == 0).all()
+    train_clean = (train_block == -1).all()
+    
+    print(f"Test Block [0:400] maps strictly to +1? {test_clean}")
+    print(f"Embargo Overlap Block [400:410] maps strictly to 0? {embargo_clean}")
+    print(f"Subsequent Train Block [410:600] maps strictly to -1? {train_clean}")
+    
+    print("\n--- Diagnostic Structural Overview ---")
+    print(f"Total Combinatorial Permutations Yielded (5 choose 2): {cv_results.shape[1]}")
+    
+    success = test_clean and embargo_clean and train_clean and (cv_results.shape[1] == 10)
+    print(f"\nOperational Check: Did CV Matrix securely construct completely disjoint structural bounds natively? {success}")

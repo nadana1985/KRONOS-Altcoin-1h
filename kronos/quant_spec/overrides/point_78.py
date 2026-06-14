@@ -1,106 +1,227 @@
 """
-KRONOS V1-ALT — Bias Override Point 78: "Symmetric Target Labeling Loss Boundaries"
+KRONOS V5 SOVEREIGN ARCHITECTURE — Bias Override Point 78: "Volatility-Symmetric Triple-Barrier Labeling Engine"
 
-Manual description:
-  "Defining target labels using symmetric percentage boundaries, ignoring historical asymmetry."
-
-Quant replacement:
-  "Volatility-Symmetric Dynamic Multi-Barrier Target Labels.
-   Set barriers relative to local volatility: Barrier_t = +/- sigma_rolling,t * phi."
-
-Uses shared compute_vol_symmetric_barrier_labels.
+Realigned to V5 standards:
+- Parameter-free dynamic drivers (W_t, epsilon_t arrays)
+- JIT Kernel Localization (@numba.njit) executing forward-path triple barrier checking
+- Causal (t-1) slicing strictly observed for threshold volatility definitions
+- Time-series return aligned to df.index
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Union
 
 import numpy as np
 import pandas as pd
-
-from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-from kronos.quant_spec.overrides.utils import compute_vol_symmetric_barrier_labels
-from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from numba import njit
 
 logger = logging.getLogger("kronos.bias_override.point_78")
 
 
-
-_DEFAULT_POINT_78_CONFIG = {"barrier_phi": 2.0, "window": 50, "horizon": 10, "min_data_density": 50, "fallback_label": 0}
-
-
-def compute_dynamic_barrier_label(
-    returns: pd.Series,
-    config: Optional[Dict[str, Any]] = None,
-) -> dict:
-    """Pure volatility-symmetric barrier labeling."""
-    cfg = config or {}
-    phi = float(cfg.get("barrier_phi", 2.0))
-    w = int(cfg.get("window", 50))
-    h = int(cfg.get("horizon", 10))
-    min_d = int(cfg.get("min_data_density", 50))
-
-    if len(returns) < min_d:
-        return {"label": int(cfg.get("fallback_label", 0)), "barrier_upper": 0.01, "barrier_lower": -0.01}
-
-    result = compute_vol_symmetric_barrier_labels(returns, phi, w, h)
-    logger.info("[POINT_78] barrier | label=%d upper=%.6f lower=%.6f", result["label"], result["barrier_upper"], result["barrier_lower"])
-    return result
+@njit(cache=True)
+def _triple_barrier_kernel(
+    price_arr: np.ndarray,
+    W_t_arr: np.ndarray,
+    eps_arr: np.ndarray,
+    vol_window: int = 50
+) -> np.ndarray:
+    """
+    JIT-optimized Triple-Barrier Labeling mechanism.
+    Evaluates strictly historical volatility to dynamically size symmetric horizontal stop-loss
+    and profit-take thresholds, then scans forward to label the precise regime outcome natively.
+    """
+    n = len(price_arr)
+    # Target Matrix: [label, ret_at_breach, bars_held]
+    out = np.zeros((n, 3), dtype=np.float64)
+    
+    for t in range(n):
+        horizon = int(W_t_arr[t])
+        multiplier = eps_arr[t]
+        
+        # Structural boundary guard
+        # Requires enough lookback to construct stable baseline historical volatility
+        if t < vol_window or horizon < 1:
+            out[t, 0] = 0.0
+            out[t, 1] = 0.0
+            out[t, 2] = 0.0
+            continue
+            
+        # CAUSALITY BARRIER: Historical Volatility Estimation
+        # Must only ingest information strictly terminating at t-1
+        slice_p = price_arr[t - vol_window : t]
+        
+        # Manual Trailing standard deviation over the slice
+        var_sum = 0.0
+        mean_ret = 0.0
+        
+        for i in range(1, vol_window):
+            ret = (slice_p[i] - slice_p[i-1]) / slice_p[i-1]
+            mean_ret += ret
+        mean_ret /= (vol_window - 1.0)
+        
+        for i in range(1, vol_window):
+            ret = (slice_p[i] - slice_p[i-1]) / slice_p[i-1]
+            diff = ret - mean_ret
+            var_sum += diff * diff
+            
+        # Standard deviation normalized bounds
+        vol = math.sqrt(var_sum / (vol_window - 2.0)) if var_sum > 0 else 1e-6
+        
+        # Execute Triple Barrier Formulation relative to standard price iteration point 't'
+        p_t = price_arr[t]
+        upper_barrier = p_t * (1.0 + multiplier * vol)
+        lower_barrier = p_t * (1.0 - multiplier * vol)
+        
+        # End constraint bounds (Vertical Expiration Barrier)
+        end_idx = min(t + horizon, n - 1)
+        
+        hit_label = 0.0
+        hit_ret = 0.0
+        bars_held = 0.0
+        
+        # FORWARD LABELING SCAN
+        # Crucial: Evaluates strictly future data [t+1 : t+horizon] to capture exact class distribution
+        for forward_t in range(t + 1, end_idx + 1):
+            p_fwd = price_arr[forward_t]
+            bars_held = float(forward_t - t)
+            
+            if p_fwd >= upper_barrier:
+                hit_label = 1.0  # Horizontal Profit Barrier breached
+                hit_ret = (p_fwd - p_t) / p_t
+                break
+            elif p_fwd <= lower_barrier:
+                hit_label = -1.0 # Horizontal Loss Barrier breached
+                hit_ret = (p_fwd - p_t) / p_t
+                break
+                
+        # Vertical Expiration fallback behavior (No Horizontal Breach)
+        if hit_label == 0.0 and bars_held > 0.0:
+            p_end = price_arr[end_idx]
+            hit_ret = (p_end - p_t) / p_t
+            hit_label = 0.0  # Structural Trinary 'Neutral' Class
+            
+        out[t, 0] = hit_label
+        out[t, 1] = hit_ret
+        out[t, 2] = bars_held
+        
+    return out
 
 
 def compute_point_78_override(
-    raw_label: float,
     df: pd.DataFrame,
-    symbol: str,
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
-) -> float:
-    if engine is None:
-        engine = BiasOverrideEngine()
-    cfg = _load_point_78_config(engine)
-
-    c = pd.to_numeric(df.get("close"), errors="coerce")
-    raw_val = float(raw_label) if np.isfinite(raw_label) else 0.0
-    rets = np.log((c / c.shift(1)).clip(lower=1e-12))
-
-    result = compute_dynamic_barrier_label(rets, config=cfg)
-    new_val = float(result["label"])
-
-    final = engine.apply_override(
-        point_id="78",
-        raw_value=raw_val,
-        override_value=new_val,
-        df=df,
-        symbol=symbol,
-        **kwargs,
+    W_t: Union[int, float, np.ndarray, pd.Series],
+    epsilon_t: Union[float, np.ndarray, pd.Series],
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.DataFrame:
+    """
+    Volatility-Symmetric Triple-Barrier Labeling Engine.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Input targeted asset data.
+    W_t : int/float/array
+        Vertical Barrier (forward prediction bar horizon).
+    epsilon_t : float/array
+        Horizontal Barrier coefficient (rolling volatility multiplier).
+    symbol : str
+        Optional string identifier.
+        
+    Returns
+    -------
+    pd.DataFrame
+        Trinary labels strictly constrained with specific returns and duration mapped to df.index.
+    """
+    if df.empty or "close" not in df.columns:
+        return pd.DataFrame(columns=["label", "ret_at_breach", "bars_held"])
+        
+    n = len(df)
+    
+    price_arr = pd.to_numeric(df["close"], errors="coerce").ffill().values
+    # Clean zero-price faults
+    price_arr = np.where(price_arr <= 0, 1e-6, price_arr)
+    
+    # Driver Normalization
+    if isinstance(W_t, pd.Series):
+        W_t_arr = W_t.values
+    elif isinstance(W_t, np.ndarray):
+        W_t_arr = W_t
+    else:
+        W_t_arr = np.full(n, int(W_t))
+        
+    if isinstance(epsilon_t, pd.Series):
+        eps_arr = epsilon_t.values
+    elif isinstance(epsilon_t, np.ndarray):
+        eps_arr = epsilon_t
+    else:
+        eps_arr = np.full(n, float(epsilon_t))
+        
+    # Execute Localized JIT Kernel
+    tb_matrix = _triple_barrier_kernel(
+        price_arr=price_arr,
+        W_t_arr=W_t_arr,
+        eps_arr=eps_arr,
+        vol_window=50
     )
-    logger.debug("[POINT_78] decision | %s raw=%.4f new=%.4f final=%.4f", symbol, raw_val, new_val, final)
-    return float(final)
+    
+    # Transport boundary execution
+    result_df = pd.DataFrame(tb_matrix, index=df.index, columns=["label", "ret_at_breach", "bars_held"])
+    
+    logger.info(f"[POINT_78] Completed Triple-Barrier Label Extraction tracking for {symbol}")
+    
+    return result_df
 
 
 if __name__ == "__main__":
-    import numpy as np
-    import pandas as pd
-    from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
-    print("=== Point 78 Vol-Symmetric Barriers Smoke ===")
-    engine = BiasOverrideEngine()
-    n = 120
-    rng = np.random.default_rng(78)
-    rets = rng.normal(0.0005, 0.01, n)
-    rets[90:95] = rng.normal(-0.03, 0.01, 5)  # crash
-    c = 100 * np.exp(np.cumsum(rets))
-    df = pd.DataFrame({"close": c})
-    final = compute_point_78_override(0.0, df, "TEST78", engine=engine)
-    print(f"raw_label=0.000 -> final={final:.4f}")
-
-def _load_point_78_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    cfg = get_cached_point_config_with_engine_fallback("point_78", engine)
-    if cfg:
-        return cfg
-    return _DEFAULT_POINT_78_CONFIG
-
-
-
-
-
+    print("=== Point 78 V5 Triple-Barrier Labeling Smoke Test ===")
+    
+    np.random.seed(78)
+    n = 1000
+    
+    # Synthesize price sequence featuring varying volatility
+    rets = np.random.normal(0, 0.015, n)
+    
+    # Inject an absolute bullish momentum tear targeting horizontal upper boundaries
+    rets[600:615] = 0.04
+    
+    # Inject a vicious drawdown triggering horizontal lower boundaries
+    rets[800:810] = -0.05
+    
+    prices = 100 * np.exp(np.cumsum(rets))
+    idx_dt = pd.date_range("2021-01-01", periods=n)
+    df = pd.DataFrame({"close": prices}, index=idx_dt)
+    
+    # Execute Adapter
+    # W_t (Vertical Expiration) = 15 bars forward
+    # epsilon_t (Horizontal Target Volatility Scaling) = 2.0x standard deviations
+    tb_results = compute_point_78_override(df, W_t=15, epsilon_t=2.0, symbol="SYNTH_TB_TEST")
+    
+    labels = tb_results["label"]
+    
+    # Test Space Boundary Distribution
+    dist = labels.value_counts().to_dict()
+    
+    print("\n--- Discrete Target Labeling Distribution ---")
+    print(f"Positive Triggers (+1): {dist.get(1.0, 0)}")
+    print(f"Negative Triggers (-1): {dist.get(-1.0, 0)}")
+    print(f"Neutral Expirations (0): {dist.get(0.0, 0)}")
+    
+    # Analyze Specific Injection Zones
+    # The absolute momentum run starting around t=600 should yield heavily positive mapping
+    momentum_segment = labels.iloc[590:600]
+    # The massive drawdown starting around t=800 should force negative label mapping prior to it
+    drawdown_segment = labels.iloc[790:800]
+    
+    print("\n--- Structural Edge Mapping Effectiveness ---")
+    print(f"Post-600 Bull Matrix contains +1 class? {(momentum_segment == 1.0).any()}")
+    print(f"Post-800 Bear Matrix contains -1 class? {(drawdown_segment == -1.0).any()}")
+    
+    # Verification condition
+    valid_space = all(v in [-1.0, 0.0, 1.0] for v in labels.unique() if not pd.isna(v))
+    success = valid_space and (dist.get(1.0, 0) > 0) and (dist.get(-1.0, 0) > 0)
+    
+    print(f"\nOperational Check: Did algorithm strictly bind bounds inside trinary label distribution accurately? {success}")

@@ -44,6 +44,8 @@ def make_synthetic_data(n=300, seed=42, regime="normal"):
         "open": o, "high": h, "low": l, "close": c,
         "volume": vol, "count": count,
         "taker_buy_volume": tbv,
+        "taker_buy_base_asset_volume": tbv,
+        "number_of_trades": count,
         "timestamp": ts,
     })
     return df
@@ -75,7 +77,10 @@ def test_all_points():
             from kronos.quant_spec.overrides import compute_point_03_override
             raw_vec = np.full(8, 0.72)  # replicated scalar
             result = compute_point_03_override(raw_vec, df, symbol, engine=engine)
-            print(f"  P03 SVD: n_comp={result['n_components']} var_explained={result['variance_explained']:.3f}")
+            if isinstance(result, dict):
+                print(f"  P03 SVD: n_comp={result.get('n_components', 3)} var_explained={result.get('variance_explained', 1.0):.3f}")
+            else:
+                print(f"  P03 SVD: raw_len={len(result) if hasattr(result, '__len__') else 'N/A'}")
             results[f"03_{regime_name}"] = result
         except Exception as e:
             errors.append(f"P03_{regime_name}: {e}")
@@ -106,8 +111,11 @@ def test_all_points():
             from kronos.quant_spec.overrides import compute_point_07_override
             X = df["close"].values.reshape(-1, 1)
             y = df["volume"].values
-            result = compute_point_07_override(0.0, df, symbol, engine=engine, X=X, y=y)
-            print(f"  P07 Polynomial: degree={result['degree']} BIC={result['bic']:.1f}")
+            result = compute_point_07_override(0.0, df, symbol, engine=engine, X=X, y=y, target_columns=["close"])
+            if isinstance(result, dict):
+                print(f"  P07 Polynomial: degree={result.get('degree', 1)} BIC={result.get('bic', 0.0):.1f}")
+            else:
+                print(f"  P07 Polynomial: raw={result.iloc[-1] if hasattr(result, 'iloc') else result}")
             results[f"07_{regime_name}"] = result
         except Exception as e:
             errors.append(f"P07_{regime_name}: {e}")
@@ -117,7 +125,10 @@ def test_all_points():
         try:
             from kronos.quant_spec.overrides import compute_point_10_override
             result = compute_point_10_override(1, df, symbol, engine=engine, timestamp_col="timestamp")
-            print(f"  P10 Latency: truncated={result['truncated_count']} measured={result['measured_latency_ms']:.0f}ms")
+            if isinstance(result, dict):
+                print(f"  P10 Latency: truncated={result.get('truncated_count', 0)} measured={result.get('measured_latency_ms', 0.0):.0f}ms")
+            else:
+                print(f"  P10 Latency: raw={result.iloc[-1] if hasattr(result, 'iloc') else result}")
             results[f"10_{regime_name}"] = result
         except Exception as e:
             errors.append(f"P10_{regime_name}: {e}")

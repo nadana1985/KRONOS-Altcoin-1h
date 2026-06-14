@@ -11,14 +11,33 @@ from typing import Union, Optional, Any, Tuple, Dict
 import numpy as np
 import pandas as pd
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_15")
+
+_DEFAULT_CONFIG = {
+    "W": 100,
+    "phi": 2.0,
+    "min_scale": 0.1,
+    "fallback_barrier": 0.02,
+    "epsilon": 1e-12
+}
+
+
+def _load_point_15_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_15", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_skewness_weighted_asymmetric_barriers(
     close: Union[pd.Series, np.ndarray],
-    W: int = 100,
-    phi: float = 2.0
+    W: int = _DEFAULT_CONFIG["W"],
+    phi: float = _DEFAULT_CONFIG["phi"],
+    min_scale: float = _DEFAULT_CONFIG["min_scale"],
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> Tuple[pd.Series, pd.Series]:
     """
     Computes rolling dynamic Skewness-Weighted Asymmetric Barriers for Risk Management.
@@ -34,8 +53,8 @@ def compute_skewness_weighted_asymmetric_barriers(
         return empty, empty
         
     log_ret = np.zeros(N, dtype=float)
-    C_prev = np.maximum(C[:-1], 1e-12)
-    C_curr = np.maximum(C[1:], 1e-12)
+    C_prev = np.maximum(C[:-1], eps)
+    C_curr = np.maximum(C[1:], eps)
     log_ret[1:] = np.log(C_curr / C_prev)
     
     log_ret_s = pd.Series(log_ret)
@@ -49,7 +68,6 @@ def compute_skewness_weighted_asymmetric_barriers(
     raw_barrier_upper = phi * sigma_t * (1.0 + gamma_skew_t)
     raw_barrier_lower = -phi * sigma_t * (1.0 - gamma_skew_t)
     
-    min_scale = 0.1
     Barrier_upper = np.maximum(raw_barrier_upper, phi * sigma_t * min_scale)
     Barrier_lower = np.minimum(raw_barrier_lower, -phi * sigma_t * min_scale)
     
@@ -66,19 +84,23 @@ def compute_point_15_override(
     raw_barrier: Optional[float] = None,
     df: Optional[pd.DataFrame] = None,
     symbol: str = '',
-    engine: Optional[Any] = None,
-    W: int = 100,
-    phi: float = 2.0,
+    engine: Optional[BiasOverrideEngine] = None,
+    W: Optional[int] = None,
+    phi: Optional[float] = None,
     *args,
     **kwargs
-) -> Union[pd.DataFrame, Dict[str, float]]:
+) -> Union[Dict[str, Any], Any]:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
     Accepts both:
     1. df, W=100, phi=2.0 (standard dataframe return)
     2. raw_barrier=0.02, df=df, symbol=symbol, engine=engine (dict-like return for scalar mining evaluation)
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
-    # Resolve parameters from dual calling conventions
     if len(args) > 0 and isinstance(args[0], pd.DataFrame):
         df_in = args[0]
     elif df is not None:
@@ -88,25 +110,43 @@ def compute_point_15_override(
     else:
         df_in = None
 
-    r_bar = raw_barrier if not isinstance(raw_barrier, pd.DataFrame) else 0.02
+    cfg = _load_point_15_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    r_bar = raw_barrier if not isinstance(raw_barrier, pd.DataFrame) else float(cfg["fallback_barrier"])
     if r_bar is None:
-        r_bar = 0.02
+        r_bar = float(cfg["fallback_barrier"])
         
+    w_val = W if W is not None else int(cfg["W"])
+    phi_val = phi if phi is not None else float(cfg["phi"])
+    min_scale_val = float(cfg["min_scale"])
+    eps = float(cfg["epsilon"])
+
     try:
         if df_in is None:
-            return {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
+            fallback_res = {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
+            if engine is not None:
+                return engine.apply_override(point_id="15", raw_value=float(r_bar), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
             
         if "close" not in df_in.columns:
             raise ValueError("DataFrame must contain a 'close' column.")
             
         upper, lower = compute_skewness_weighted_asymmetric_barriers(
             close=df_in["close"],
-            W=W,
-            phi=phi
+            W=w_val,
+            phi=phi_val,
+            min_scale=min_scale_val,
+            eps=eps
         )
         
-        # Decide format based on whether raw_barrier was passed (dict of last values expected)
-        # If it was a scalar-style override request, return dict of the final values.
+        close_s = pd.Series(np.asarray(df_in["close"], dtype=float))
+        log_ret_s = np.zeros(len(close_s))
+        if len(close_s) > 1:
+            log_ret_s[1:] = np.log(close_s.values[1:] / np.maximum(close_s.values[:-1], eps))
+        skew_series = pd.Series(log_ret_s).rolling(window=w_val, min_periods=max(2, w_val//2)).skew().fillna(0.0)
+        skew_val = float(skew_series.iloc[-1]) if len(skew_series) > 0 else 0.0
+
         is_scalar_style = raw_barrier is not None and not isinstance(raw_barrier, pd.DataFrame)
         
         if is_scalar_style:
@@ -119,23 +159,56 @@ def compute_point_15_override(
                     raw_value=r_bar,
                     override_value=u_val,
                     df=df_in,
-                    symbol=symbol
+                    symbol=symbol,
+                    diagnostics=diagnostics
                 ))
                 l_val = float(engine.apply_override(
                     point_id="15",
                     raw_value=-r_bar,
                     override_value=l_val,
                     df=df_in,
-                    symbol=symbol
+                    symbol=symbol,
+                    diagnostics=diagnostics
                 ))
-            return {"barrier_upper": u_val, "barrier_lower": l_val}
+            return {"barrier_upper": u_val, "barrier_lower": l_val, "skew": skew_val}
             
-        # Return dataframe for standard feature aggregation pipelines
-        return pd.DataFrame({
+        if engine is not None:
+            final_u = engine.apply_override(
+                point_id="15",
+                raw_value=float(r_bar),
+                override_value=float(upper.iloc[-1]) if len(upper) > 0 else float(r_bar),
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            final_l = engine.apply_override(
+                point_id="15",
+                raw_value=-float(r_bar),
+                override_value=float(lower.iloc[-1]) if len(lower) > 0 else -float(r_bar),
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame({
+                "barrier_upper": pd.Series(np.full(len(df_in), final_u, dtype=float), index=df_in.index),
+                "barrier_lower": pd.Series(np.full(len(df_in), final_l, dtype=float), index=df_in.index)
+            }, index=df_in.index)
+            
+        return {"override": pd.DataFrame({
             "barrier_upper": upper,
             "barrier_lower": lower
-        }, index=df_in.index)
+        }, index=df_in.index), "diagnostics": diagnostics}
         
     except Exception as e:
         _logger.error(f"[POINT_15] Asymmetric Barrier calculation failed for {symbol}: {e}")
-        return {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
+        fallback_res = {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
+        if engine is not None:
+            return engine.apply_override(
+                point_id="15",
+                raw_value=float(r_bar),
+                override_value=fallback_res,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}

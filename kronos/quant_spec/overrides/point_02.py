@@ -27,23 +27,36 @@ _DEFAULT_CONFIG = {
     "fallback_multiplier": 1.0,
     "slot15_history_base": 100,
     "vpin_base": 100,
-    "ofi_base": 50
+    "ofi_base": 50,
+    
+    # Vectorized / Dynamic lookback defaults
+    "vectorized_base_window": 168,
+    "vectorized_short_window": 24,
+    "vectorized_long_window": 168,
+    "vectorized_min_window": 24,
+    "vectorized_max_window": 336,
+    "epsilon": 1e-12
 }
 
 
 def _load_point_02_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
     cfg = get_cached_point_config_with_engine_fallback("point_02", engine)
-    return cfg if cfg else _DEFAULT_CONFIG
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def _compute_relative_volatility(df: pd.DataFrame, cfg: Dict[str, Any]) -> float:
-    if df is None or len(df) < cfg.get("vol_reference_window", 100):
+    ref_window = cfg.get("vol_reference_window", _DEFAULT_CONFIG["vol_reference_window"])
+    if df is None or len(df) < ref_window:
         return 1.0
     try:
         close = pd.to_numeric(df["close"], errors="coerce")
-        ret = np.log((close / close.shift(1).clip(lower=1e-12)).clip(lower=1e-12)).dropna()
-        short_vol = ret.tail(cfg.get("vol_short_window", 20)).std()
-        ref_vol = ret.tail(cfg.get("vol_reference_window", 100)).std()
+        eps = float(cfg.get("epsilon", _DEFAULT_CONFIG["epsilon"]))
+        ret = np.log((close / close.shift(1).clip(lower=eps)).clip(lower=eps)).dropna()
+        short_vol = ret.tail(cfg.get("vol_short_window", _DEFAULT_CONFIG["vol_short_window"])).std()
+        ref_vol = ret.tail(ref_window).std()
         
         if not np.isfinite(short_vol) or not np.isfinite(ref_vol) or ref_vol <= 0:
             return 1.0
@@ -56,37 +69,43 @@ def _compute_relative_volatility(df: pd.DataFrame, cfg: Dict[str, Any]) -> float
 def get_volatility_scaled_window(base_window: int, df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
     cfg = _load_point_02_config(engine)
     rel_vol = _compute_relative_volatility(df, cfg)
-    return int(compute_volatility_scaled_window(base_window, rel_vol, cfg.get("gamma", 0.5), cfg.get("min_lookback", 20), cfg.get("max_lookback", 500)))
+    return int(compute_volatility_scaled_window(
+        base_window, 
+        rel_vol, 
+        cfg["gamma"], 
+        cfg["min_lookback"], 
+        cfg["max_lookback"]
+    ))
 
 
 def get_slot15_history_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
     cfg = _load_point_02_config(engine)
-    return get_volatility_scaled_window(cfg.get("slot15_history_base", 100), df, symbol, engine, **kwargs)
+    return get_volatility_scaled_window(cfg["slot15_history_base"], df, symbol, engine, **kwargs)
 
 
 def get_vpin_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
     cfg = _load_point_02_config(engine)
-    return get_volatility_scaled_window(cfg.get("vpin_base", 100), df, symbol, engine, **kwargs)
+    return get_volatility_scaled_window(cfg["vpin_base"], df, symbol, engine, **kwargs)
 
 
 def get_ofi_lookback(df: pd.DataFrame, symbol: str, engine: Optional[BiasOverrideEngine] = None, **kwargs) -> int:
     cfg = _load_point_02_config(engine)
-    return get_volatility_scaled_window(cfg.get("ofi_base", 50), df, symbol, engine, **kwargs)
+    return get_volatility_scaled_window(cfg["ofi_base"], df, symbol, engine, **kwargs)
 
 
 def compute_dynamic_lookback_windows(
     close: Union[pd.Series, np.ndarray],
-    W_base: int = 168,
-    gamma: float = 0.5,
-    short_window: int = 24,
-    long_window: int = 168,
-    W_min: int = 24,
-    W_max: int = 336
+    W_base: int,
+    gamma: float,
+    short_window: int,
+    long_window: int,
+    W_min: int,
+    W_max: int,
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> Union[pd.Series, np.ndarray]:
     is_series = isinstance(close, pd.Series)
     s = pd.Series(close) if not is_series else close
     
-    eps = 1e-12
     s_float = s.astype(float)
     rets = np.log((s_float / s_float.shift(1).clip(lower=eps)).clip(lower=eps))
     
@@ -106,98 +125,90 @@ def compute_dynamic_lookback_windows(
 
 
 def compute_point_02_override(
-    current_window: Optional[int] = None,
-    base_window: Optional[int] = None,
-    rel_volatility: Optional[float] = None,
-    gamma: Optional[float] = None,
-    engine: Optional[BiasOverrideEngine] = None,
+    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
     df: Optional[pd.DataFrame] = None,
     symbol: str = '',
-    *args,
+    engine: Optional[BiasOverrideEngine] = None,
     **kwargs
-) -> Union[int, pd.Series]:
+) -> Union[Dict[str, Any], Any]:
     """
-    Hardened multi-signature override adapter. Supporting both:
-    1. Scalar lookback query: compute_point_02_override(current_window, base_window, rel_volatility, gamma, engine, df, symbol)
-    2. Vectorized series query: compute_point_02_override(df, W_base, gamma, ...)
-    """
-    is_vectorized_call = False
+    Standardized entrypoint routing to Dynamic Volatility-Scaled Lookback calculations.
     
-    if len(args) > 0 and isinstance(args[0], pd.DataFrame):
-        df_in = args[0]
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
         is_vectorized_call = True
-    elif isinstance(current_window, pd.DataFrame):
-        df_in = current_window
-        is_vectorized_call = True
+        W_base = int(kwargs.get("base_window", _DEFAULT_CONFIG["vectorized_base_window"]))
     else:
         df_in = df
+        is_vectorized_call = isinstance(raw_value, (pd.Series, np.ndarray))
+        W_base = int(raw_value) if raw_value is not None else int(kwargs.get("base_window", _DEFAULT_CONFIG["slot15_history_base"]))
         
-    if is_vectorized_call and df_in is not None:
-        W_base = base_window if base_window is not None else (current_window if isinstance(current_window, int) else 168)
-        cfg = _load_point_02_config(engine)
-        g = gamma if gamma is not None else cfg.get("gamma", 0.5)
-        
-        try:
+    cfg = _load_point_02_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    try:
+        if is_vectorized_call:
+            if df_in is None:
+                raise ValueError("DataFrame required for vectorized lookback adaptation.")
             if "close" not in df_in.columns:
                 raise ValueError("DataFrame must contain a 'close' column.")
             
+            g = float(kwargs.get("gamma", cfg["gamma"]))
             new_val = compute_dynamic_lookback_windows(
                 close=df_in["close"],
                 W_base=W_base,
                 gamma=g,
-                short_window=kwargs.get("short_window", 24),
-                long_window=kwargs.get("long_window", 168),
-                W_min=kwargs.get("W_min", 24),
-                W_max=kwargs.get("W_max", 336)
+                short_window=int(kwargs.get("short_window", cfg["vectorized_short_window"])),
+                long_window=int(kwargs.get("long_window", cfg["vectorized_long_window"])),
+                W_min=int(kwargs.get("W_min", cfg["vectorized_min_window"])),
+                W_max=int(kwargs.get("W_max", cfg["vectorized_max_window"])),
+                eps=float(cfg["epsilon"])
             )
             
             if engine is not None:
-                raw_val = float(W_base)
                 final = engine.apply_override(
                     point_id="02",
-                    raw_value=raw_val,
+                    raw_value=float(W_base),
                     override_value=new_val.iloc[-1] if hasattr(new_val, "iloc") else W_base,
                     df=df_in,
-                    symbol=symbol
+                    symbol=symbol,
+                    diagnostics=diagnostics
                 )
                 return pd.Series(np.full(len(df_in), final, dtype=int), index=df_in.index, name="dynamic_window")
                 
-            return new_val
-        except Exception as e:
-            _logger.error(f"[POINT_02] Vectorized failure: {e}")
-            n = len(df_in)
-            return pd.Series(np.full(n, W_base, dtype=int), index=df_in.index, name="dynamic_window")
+            return {"override": new_val, "diagnostics": diagnostics}
+        else:
+            # Scalar / single lookback mode
+            if df_in is None:
+                raise ValueError("DataFrame required for volatility lookup.")
             
-    else:
-        try:
-            cfg = _load_point_02_config(engine)
-            target_base = base_window if base_window is not None else (current_window if current_window is not None else 100)
-            g = gamma if gamma is not None else cfg.get("gamma", 0.5)
-            
-            if rel_volatility is None and df_in is not None:
-                rel_vol = _compute_relative_volatility(df_in, cfg)
-            else:
-                rel_vol = rel_volatility if rel_volatility is not None else 1.0
-                
-            scaled = int(round(compute_volatility_scaled_window(
-                target_base,
-                rel_vol,
-                g,
-                cfg.get("min_lookback", 20),
-                cfg.get("max_lookback", 500)
-            )))
-            
+            override_val = float(get_volatility_scaled_window(W_base, df_in, symbol, engine))
             if engine is not None:
-                raw_val = current_window if current_window is not None else target_base
-                final = engine.apply_override(
+                return float(engine.apply_override(
                     point_id="02",
-                    raw_value=raw_val,
-                    override_value=scaled,
+                    raw_value=float(W_base),
+                    override_value=override_val,
                     df=df_in,
-                    symbol=symbol
-                )
-                return int(final)
-            return scaled
-        except Exception as e:
-            _logger.error(f"[POINT_02] Scalar failure: {e}")
-            return current_window if current_window is not None else 100
+                    symbol=symbol,
+                    diagnostics=diagnostics
+                ))
+            return override_val
+
+    except Exception as e:
+        _logger.error(f"[POINT_02] Override failed: {e}")
+        fallback_val = W_base
+        if engine is not None:
+            return engine.apply_override(
+                point_id="02",
+                raw_value=float(W_base),
+                override_value=float(fallback_val),
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+        return {"override": fallback_val, "diagnostics": {"status": "failed", "error": str(e)}}

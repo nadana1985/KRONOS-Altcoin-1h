@@ -19,13 +19,17 @@ _logger = logging.getLogger("kronos.bias_override.point_03")
 _DEFAULT_CONFIG = {
     "n_components": 3,
     "noise_std": 0.01,
-    "min_data_density": 300
+    "W": 100,
+    "epsilon": 1e-12
 }
 
 
 def _load_point_03_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
     cfg = get_cached_point_config_with_engine_fallback("point_03", engine)
-    return cfg if cfg else _DEFAULT_CONFIG
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_orthogonal_bottleneck_compression(
@@ -91,37 +95,39 @@ def compute_orthogonal_bottleneck_compression(
 
 
 def compute_point_03_override(
-    neural_vector: Optional[np.ndarray] = None,
-    target_rank: Optional[int] = None,
-    engine: Optional[Any] = None,
+    raw_value: Optional[Union[pd.DataFrame, float, np.ndarray]] = None,
     df: Optional[pd.DataFrame] = None,
     symbol: str = '',
-    X_matrix: Optional[Union[pd.DataFrame, np.ndarray]] = None,
-    W: int = 100,
-    k: int = 3,
-    *args,
+    engine: Optional[BiasOverrideEngine] = None,
     **kwargs
-) -> Union[pd.DataFrame, np.ndarray]:
+) -> Union[Dict[str, Any], Any]:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Accepts both:
-    1. neural_vector, target_rank, engine, df, symbol (scalar vector compression)
-    2. X_matrix, W, k, engine, symbol (vectorized matrix compression)
+    Standardized entrypoint routing to SVD Bottleneck compression.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
-    X = neural_vector if neural_vector is not None else X_matrix
-    rank = target_rank if target_rank is not None else k
+    X = raw_value if raw_value is not None else kwargs.get("neural_vector", kwargs.get("X_matrix"))
     
     if X is None:
-        return np.array([])
-        
+        fallback_empty = np.array([], dtype=float)
+        if engine is not None:
+            return engine.apply_override(point_id="03", raw_value=fallback_empty, override_value=fallback_empty, df=df, symbol=symbol)
+        return {"override": fallback_empty, "diagnostics": {"status": "empty_input"}}
+
+    cfg = _load_point_03_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    
+    rank = int(kwargs.get("target_rank", kwargs.get("target_components", kwargs.get("k", cfg["n_components"]))))
+    
     try:
-        if isinstance(X, np.ndarray) and X.ndim <= 2 and not isinstance(X_matrix, pd.DataFrame):
+        if isinstance(X, np.ndarray) and X.ndim <= 2 and not isinstance(kwargs.get("X_matrix"), pd.DataFrame):
             # Scalar vector compression path
             matrix = X if X.ndim == 2 else X.reshape(1, -1)
-            cfg = _load_point_03_config(engine)
-            n_comp = rank if rank is not None else cfg.get("n_components", 3)
-            
-            res = compute_svd_bottleneck_compression(matrix, n_comp, cfg.get("noise_std", 0.01))
+            noise_std = float(kwargs.get("noise_std", cfg["noise_std"]))
+            res = compute_svd_bottleneck_compression(matrix, rank, noise_std)
             if "compressed" in res:
                 compressed = res["compressed"]
                 override_val = compressed.flatten() if X.ndim == 1 else compressed
@@ -129,11 +135,23 @@ def compute_point_03_override(
                 override_val = X
                 
             if engine is not None:
-                return engine.apply_override(point_id="03", raw_value=X, override_value=override_val, df=df, symbol=symbol)
+                return engine.apply_override(point_id="03", raw_value=X, override_value=override_val, df=df, symbol=symbol, diagnostics=diagnostics)
             return override_val
             
-        # Matrix vectorized compression path
-        return compute_orthogonal_bottleneck_compression(X, W=W, k=rank if rank is not None else 3)
+        else:
+            # Matrix vectorized compression path
+            window = int(kwargs.get("W", cfg["W"]))
+            override_val = compute_orthogonal_bottleneck_compression(X, W=window, k=rank)
+            
+            if engine is not None:
+                return engine.apply_override(point_id="03", raw_value=X, override_value=override_val, df=df, symbol=symbol, diagnostics=diagnostics)
+            return override_val
+            
     except Exception as e:
         _logger.error(f"[POINT_03] Orthogonal bottleneck compression failed: {e}")
-        return X
+        if engine is not None:
+            try:
+                return engine.apply_override(point_id="03", raw_value=X, override_value=X, df=df, symbol=symbol, error=str(e))
+            except Exception:
+                return X
+        return {"override": X, "diagnostics": {"status": "failed", "error": str(e)}}

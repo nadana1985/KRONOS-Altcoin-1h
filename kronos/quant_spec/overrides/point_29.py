@@ -1,47 +1,41 @@
 """
 Point 29: Linear Trend-Exhaustion Proxies - Non-Parametric Kendall's Tau Momentum Exhaustion
 (Vectorized Implementation)
-
-Replaces naive linear trend indicators with a strict Non-Parametric Kendall's Tau Momentum Tracker.
-Mathematically evaluates rank-order monotonicity natively to eliminate devastating vulnerability
-to structural trend-extension rollouts organically.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Union, Optional, Any
+from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
 
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
 _logger = logging.getLogger("kronos.bias_override.point_29")
+
+_DEFAULT_CONFIG = {
+    "W": 24,
+    "epsilon": 1e-12
+}
+
+
+def _load_point_29_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_29", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_kendall_tau_momentum_exhaustion(
     close: Union[pd.Series, np.ndarray],
-    W: int = 24
+    W: int = _DEFAULT_CONFIG["W"]
 ) -> pd.Series:
     """
     Computes rolling Kendall's Tau sequence evaluating structural trend exhaustion explicitly.
-    
-    MATHEMATICAL SPECIFICATION:
-    1. Tau_t = ( Concordant_Pairs - Discordant_Pairs ) / ( 0.5 * W * (W - 1) )
-    2. Concordant mapping natively extracted where sgn(C_i - C_j) == sgn(i - j)
-    3. STRICT CAUSALITY BARRIER: Matrix pairwise evaluation must operate completely 
-       out-of-sample ending at 't-1' (.shift(1)) perfectly bounded natively inside [-1.0, 1.0].
-       
-    Parameters
-    ----------
-    close : array-like
-        Historical Close prices tracking structural monotonicity natively.
-    W : int
-        Lookback sequence interval generating matrix coordinate evaluation nodes.
-        
-    Returns
-    -------
-    pd.Series
-        Continuous 1D explicit floating point array bounded perfectly [-1.0, 1.0] (Slot 29).
     """
     is_series = isinstance(close, pd.Series)
     index = close.index if is_series else None
@@ -52,48 +46,27 @@ def compute_kendall_tau_momentum_exhaustion(
     if N == 0:
         return pd.Series(dtype=float, index=index, name="kendall_tau_exhaustion")
         
-    # 1. Stride matrix sequences strictly generating localized sliding data chunks
     safe_mean = np.mean(C) if N > 0 else 0.0
-    
-    # Pad early sequence natively preventing length truncations gracefully
     pad_C = np.pad(C, (W - 1, 0), mode='constant', constant_values=safe_mean)
-    
-    # Generate completely localized window evaluations natively mapped in memory (N, W)
     windows = np.lib.stride_tricks.sliding_window_view(pad_C, window_shape=W)
     
-    # 2. Vectorized Pairwise Rank Generation (O(W^2) matrix mapping natively executed)
-    # Extracts exactly the upper-triangle indices where structural index i > j.
     idx_j, idx_i = np.triu_indices(W, k=1)
     
-    # Slice the corresponding pairwise structural sequence columns directly
     C_i = windows[:, idx_i]
     C_j = windows[:, idx_j]
     
-    # Extract absolute Concordance mappings seamlessly
-    # Since idx_i > idx_j, sgn(idx_i - idx_j) is strictly +1.
-    # Therefore: Concordant pairs = sum(sgn(diff) > 0), Discordant pairs = sum(sgn(diff) < 0)
-    # Summing the exact signs mathematically evaluates (Concordant - Discordant) cleanly natively.
     diff = C_i - C_j
     sgn_diff = np.sign(diff)
     
     tau_numerator_raw = np.sum(sgn_diff, axis=1)
     
-    # 3. STRICT CAUSALITY BARRIER (.shift(1))
     tau_numerator_t = np.empty_like(tau_numerator_raw)
-    
-    # Initialize index 0 strictly preventing matrix corruption (fallback neutral)
     tau_numerator_t[0] = 0.0
-    
-    # Physical backward constraint entirely mapping sequence exclusively on finalized data
     tau_numerator_t[1:] = tau_numerator_raw[:-1]
     
-    # 4. Standardized Kendall Tau Density Limits
     tau_denominator = 0.5 * W * (W - 1.0)
-    
-    # Since denominators are entirely constant structural definitions, safe evaluation executes natively
     Tau_t = tau_numerator_t / tau_denominator
     
-    # Bind limits explicitly strictly maintaining numerical vector limits reliably
     Tau_t = np.nan_to_num(Tau_t, nan=0.0, posinf=1.0, neginf=-1.0)
     Tau_t = np.clip(Tau_t, -1.0, 1.0)
     
@@ -101,24 +74,73 @@ def compute_kendall_tau_momentum_exhaustion(
 
 
 def compute_point_29_override(
-    df: pd.DataFrame,
-    W: int = 24,
-    engine: Optional[Any] = None,
-    symbol: str = ''
-) -> pd.Series:
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    W: Optional[int] = None,
+    *args,
+    **kwargs
+) -> Union[pd.Series, Dict[str, Any], Any]:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Injects Kendall's Tau coefficient locally into Trend-Exhaustion matrix arrays natively.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = 0.0
+    else:
+        df_in = df
+        raw_val = raw_value if raw_value is not None else 0.0
+
+    cfg = _load_point_29_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    w_val = W if W is not None else int(cfg["W"])
+
     try:
-        if "close" not in df.columns:
+        if df_in is None:
+            fallback_res = float(raw_val)
+            if engine is not None:
+                return engine.apply_override(point_id="29", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
+
+        if "close" not in df_in.columns:
             raise ValueError("Missing required column 'close' for Point 29.")
             
-        return compute_kendall_tau_momentum_exhaustion(
-            close=df["close"],
-            W=W
+        result = compute_kendall_tau_momentum_exhaustion(
+            close=df_in["close"],
+            W=w_val
         )
+        
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="29",
+                raw_value=float(raw_val),
+                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(raw_value, (pd.Series, np.ndarray)):
+                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="kendall_tau_exhaustion")
+            return final
+            
+        return {"override": result, "diagnostics": diagnostics}
     except Exception as e:
         _logger.error(f"[POINT_29] Non-Parametric Kendall's Tau calculation failed for {symbol}: {e}")
-        # Fail-safe: Return pure neutral mathematical baseline organically on limits
-        return pd.Series(0.0, index=df.index, name="kendall_tau_exhaustion")
+        fallback_res = pd.Series(0.0, index=df_in.index, name="kendall_tau_exhaustion") if df_in is not None else np.array([])
+        if engine is not None:
+            return engine.apply_override(
+                point_id="29",
+                raw_value=float(raw_val),
+                override_value=0.0,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}

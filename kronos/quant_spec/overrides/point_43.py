@@ -1,77 +1,122 @@
 """
-KRONOS V1-ALT — Bias Override Point 43: "Multi-Timeframe Integration Redundancy"
-
-Quant replacement:
-  "Multiresolution Wavelet Decomposition. Extract orthogonal features
-   across multiple scales using a Haar wavelet:
-   psi_j,k(t) = 2^{j/2} psi(2^j t - k)."
+Point 43: Multi-Timeframe Integration Redundancy - Multiresolution Wavelet Decomposition
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
-
 import logging
+from typing import Union, Optional, Any, Dict
+
 import numpy as np
 import pandas as pd
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from kronos.quant_spec.overrides.utils import compute_wavelet_decomposition as utils_compute_wavelet_decomposition
 
-logger = logging.getLogger("kronos.bias_override.point_43")
+_logger = logging.getLogger("kronos.bias_override.point_43")
+
+_DEFAULT_CONFIG = {
+    "levels": 3,
+    "min_data_density": 300,
+    "fallback_orthogonality": 0.5,
+    "epsilon": 1e-12
+}
 
 
 def _load_point_43_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    fallback = {"levels": 3, "min_data_density": 300, "fallback_orthogonality": 0.5}
-    if engine is None:
-        return fallback
-    try:
-        cfg = engine.get_config("point_43") or {}
-        return {
-            "levels": int(cfg.get("levels", fallback["levels"])),
-            "min_data_density": int(cfg.get("min_data_density", fallback["min_data_density"])),
-            "fallback_orthogonality": float(cfg.get("fallback_orthogonality", fallback["fallback_orthogonality"])),
-        }
-    except Exception as e:
-        logger.warning("Point 43 config load failed: %s", e)
-        return fallback
+    cfg = get_cached_point_config_with_engine_fallback("point_43", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_wavelet_decomp(series: pd.Series, cfg: dict) -> dict:
-    from kronos.quant_spec.overrides.utils import compute_wavelet_decomposition
-    if len(series) < cfg["min_data_density"]:
-        return {"energy_distribution": [1.0], "orthogonality_score": cfg["fallback_orthogonality"]}
-    result = compute_wavelet_decomposition(series, cfg["levels"])
-    energy = result["energy"]
-    # Orthogonality score: how evenly distributed the energy is
-    if len(energy) > 1:
-        uniform = 1.0 / len(energy)
-        ortho = 1.0 - sum((e - uniform) ** 2 for e in energy) * len(energy)
-    else:
-        ortho = 0.5
-    return {"energy_distribution": energy, "orthogonality_score": float(np.clip(ortho, 0, 1))}
+    """
+    Exposes Multiresolution Wavelet Decomposition (Point 43).
+    """
+    n = len(series)
+    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
+    fallback_ortho = cfg.get("fallback_orthogonality", _DEFAULT_CONFIG["fallback_orthogonality"])
+    levels = cfg.get("levels", _DEFAULT_CONFIG["levels"])
+
+    if n < min_density:
+        return {"energy_distribution": [1.0], "orthogonality_score": fallback_ortho, "quality_proxy": 0.5}
+
+    try:
+        result = utils_compute_wavelet_decomposition(series, levels)
+        energy = result["energy"]
+        # Orthogonality score: how evenly distributed the energy is
+        if len(energy) > 1:
+            uniform = 1.0 / len(energy)
+            ortho = 1.0 - sum((e - uniform) ** 2 for e in energy) * len(energy)
+        else:
+            ortho = 0.5
+        return {"energy_distribution": energy, "orthogonality_score": float(np.clip(ortho, 0, 1)), "quality_proxy": 0.7}
+    except Exception as e:
+        _logger.debug(f"Wavelet decomposition failed: {e}")
+        return {"energy_distribution": [1.0], "orthogonality_score": fallback_ortho, "quality_proxy": 0.5}
 
 
 def compute_point_43_override(
-    redundancy_raw: float, series: pd.Series,
-    df=None, symbol=None, engine=None, **kwargs,
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    series: Optional[pd.Series] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    **kwargs
 ) -> float:
+    """
+    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = float(_DEFAULT_CONFIG["fallback_orthogonality"])
+    else:
+        df_in = df
+        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_orthogonality"])
+
     cfg = _load_point_43_config(engine)
-    result = compute_wavelet_decomp(series, cfg)
-    override_val = result["orthogonality_score"]
-    if engine is not None:
-        engine_final = engine.apply_override(
-            point_id="43", raw_value=redundancy_raw, override_value=override_val,
-            df=df, symbol=symbol, **kwargs,
-        )
-        return float(engine_final)
-    return override_val
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
+    try:
+        if df_in is not None:
+            s = series if series is not None else (df_in["close"] if "close" in df_in.columns else None)
+        else:
+            s = series
 
-if __name__ == "__main__":
-    n = 300
-    rng = np.random.RandomState(42)
-    s = pd.Series(np.cumsum(rng.randn(n) * 0.01) + 100)
-    cfg = _load_point_43_config()
-    result = compute_wavelet_decomp(s, cfg)
-    print(f"Point 43: energy={result['energy_distribution']}, ortho={result['orthogonality_score']:.4f}")
-    print("Smoke done.")
+        if s is None:
+            raise ValueError("Missing series data for Point 43.")
+
+        res_dict = compute_wavelet_decomp(s, cfg)
+        override_val = float(res_dict["orthogonality_score"])
+
+        if engine is not None:
+            return float(engine.apply_override(
+                point_id="43",
+                raw_value=raw_val,
+                override_value=override_val,
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            ))
+        return override_val
+
+    except Exception as e:
+        _logger.error(f"[POINT_43] Wavelet Decomposition failed for {symbol}: {e}")
+        if engine is not None:
+            return float(engine.apply_override(
+                point_id="43",
+                raw_value=raw_val,
+                override_value=raw_val,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            ))
+        return raw_val

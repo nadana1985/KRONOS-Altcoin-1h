@@ -30,13 +30,22 @@ def main():
     print(f"  Shape: {raw_vector.shape}")
     print(f"  Values: {raw_vector}")
     
+    # Standard DataFrame containing close, volume, and quote_volume to satisfy classifier metrics
+    mock_df = pd.DataFrame({
+        "close": [1.0, 1.01, 1.02],
+        "high": [1.01, 1.02, 1.03],
+        "low": [0.99, 1.00, 1.01],
+        "volume": [1000.0, 1200.0, 1100.0],
+        "quote_volume": [1000.0, 1212.0, 1122.0]
+    })
+
     # 2. Apply SVD compression (direct, bypassing the engine status gate using temporary activation)
     engine._active_statuses.add("not_started")  # temp allow for validation demo
     compressed = compute_point_03_override(
-        neural_vector=raw_vector,
+        raw_value=raw_vector,
         target_rank=3,
         engine=engine,
-        df=pd.DataFrame({"close": [1.0]}),
+        df=mock_df,
         symbol="VAL03",
         force_tier="medium",
     )
@@ -57,10 +66,10 @@ def main():
     from kronos.quant_spec.bias_override_engine import set_overrides_enabled
     set_overrides_enabled(False)
     fallback_res = compute_point_03_override(
-        neural_vector=raw_vector,
+        raw_value=raw_vector,
         target_rank=3,
         engine=engine,
-        df=pd.DataFrame({"close": [1.0]}),
+        df=mock_df,
         symbol="VAL03",
         force_tier="medium",
     )

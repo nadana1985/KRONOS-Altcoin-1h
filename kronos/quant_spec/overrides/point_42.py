@@ -1,71 +1,118 @@
 """
-KRONOS V1-ALT — Bias Override Point 42: "Uniform High-Low Range Truncation"
-
-Quant replacement:
-  "Variance-Stabilized Normalized Range Estimator. Convert raw high-low
-   metrics to units of standard deviation:
-   R_t = (H_t - L_t) / (sigma_rolling,t * Delta_t)."
+Point 42: Uniform High-Low Range Truncation - Variance-Stabilized Normalized Range Estimator
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
-
 import logging
+from typing import Union, Optional, Any, Dict
+
 import numpy as np
 import pandas as pd
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from kronos.quant_spec.overrides.utils import compute_variance_stabilized_range as utils_compute_variance_stabilized_range
 
-logger = logging.getLogger("kronos.bias_override.point_42")
+_logger = logging.getLogger("kronos.bias_override.point_42")
+
+_DEFAULT_CONFIG = {
+    "window": 20,
+    "min_data_density": 100,
+    "fallback_norm_range": 1.0,
+    "epsilon": 1e-12
+}
 
 
 def _load_point_42_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
-    fallback = {"window": 20, "min_data_density": 100, "fallback_norm_range": 1.0}
-    if engine is None:
-        return fallback
-    try:
-        cfg = engine.get_config("point_42") or {}
-        return {
-            "window": int(cfg.get("window", fallback["window"])),
-            "min_data_density": int(cfg.get("min_data_density", fallback["min_data_density"])),
-            "fallback_norm_range": float(cfg.get("fallback_norm_range", fallback["fallback_norm_range"])),
-        }
-    except Exception as e:
-        logger.warning("Point 42 config load failed: %s", e)
-        return fallback
+    cfg = get_cached_point_config_with_engine_fallback("point_42", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> dict:
-    from kronos.quant_spec.overrides.utils import compute_variance_stabilized_range
-    if len(high) < cfg["min_data_density"]:
-        return {"normalized_range": cfg["fallback_norm_range"], "quality_proxy": 0.5}
-    nr = compute_variance_stabilized_range(high, low, cfg["window"])
-    return {"normalized_range": nr, "quality_proxy": 0.7}
+    """
+    Exposes Variance-Stabilized Normalized Range Estimator (Point 42).
+    """
+    n = min(len(high), len(low))
+    min_density = cfg.get("min_data_density", _DEFAULT_CONFIG["min_data_density"])
+    fallback_norm_range = cfg.get("fallback_norm_range", _DEFAULT_CONFIG["fallback_norm_range"])
+    window = cfg.get("window", _DEFAULT_CONFIG["window"])
+
+    if n < min_density:
+        return {"normalized_range": fallback_norm_range, "quality_proxy": 0.5}
+
+    try:
+        nr = utils_compute_variance_stabilized_range(high, low, window)
+        return {"normalized_range": float(nr), "quality_proxy": 0.7}
+    except Exception as e:
+        _logger.debug(f"Variance Stabilized Range calculation failed: {e}")
+        return {"normalized_range": fallback_norm_range, "quality_proxy": 0.5}
 
 
 def compute_point_42_override(
-    range_raw: float, high: pd.Series, low: pd.Series,
-    df=None, symbol=None, engine=None, **kwargs,
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    high: Optional[pd.Series] = None,
+    low: Optional[pd.Series] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    **kwargs
 ) -> float:
+    """
+    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = float(_DEFAULT_CONFIG["fallback_norm_range"])
+    else:
+        df_in = df
+        raw_val = float(raw_value) if raw_value is not None else float(_DEFAULT_CONFIG["fallback_norm_range"])
+
     cfg = _load_point_42_config(engine)
-    result = compute_range_normalization(high, low, cfg)
-    override_val = result["normalized_range"]
-    if engine is not None:
-        engine_final = engine.apply_override(
-            point_id="42", raw_value=range_raw, override_value=override_val,
-            df=df, symbol=symbol, **kwargs,
-        )
-        return float(engine_final)
-    return override_val
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
 
+    try:
+        if df_in is not None:
+            hi = high if high is not None else (df_in["high"] if "high" in df_in.columns else None)
+            lo = low if low is not None else (df_in["low"] if "low" in df_in.columns else None)
+        else:
+            hi = high
+            lo = low
 
-if __name__ == "__main__":
-    n = 200
-    rng = np.random.RandomState(42)
-    h = pd.Series(100 + rng.uniform(0, 2, n))
-    l = pd.Series(100 - rng.uniform(0, 2, n))
-    cfg = _load_point_42_config()
-    result = compute_range_normalization(h, l, cfg)
-    print(f"Point 42: normalized_range={result['normalized_range']:.4f}")
-    print("Smoke done.")
+        if hi is None or lo is None:
+            raise ValueError("Missing high or low series for Point 42.")
+
+        res_dict = compute_range_normalization(hi, lo, cfg)
+        override_val = float(res_dict["normalized_range"])
+
+        if engine is not None:
+            return float(engine.apply_override(
+                point_id="42",
+                raw_value=raw_val,
+                override_value=override_val,
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            ))
+        return override_val
+
+    except Exception as e:
+        _logger.error(f"[POINT_42] Range Normalization failed for {symbol}: {e}")
+        if engine is not None:
+            return float(engine.apply_override(
+                point_id="42",
+                raw_value=raw_val,
+                override_value=raw_val,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            ))
+        return raw_val

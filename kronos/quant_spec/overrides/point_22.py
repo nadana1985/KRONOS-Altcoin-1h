@@ -1,21 +1,37 @@
 """
 Point 22: Linear Bid-Ask Absorption Scaling - Spread-Weighted Directional Delta Absorption
 (Vectorized Implementation)
-
-Replaces naive symmetric extreme evaluations with a rigorous mathematical sequence 
-capturing the actual unequal execution force of aggressive market orders crossing 
-the spread during directional liquidity runs.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Union, Optional, Any
+from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
 
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
 _logger = logging.getLogger("kronos.bias_override.point_22")
+
+_DEFAULT_CONFIG = {
+    "W_eps": 24,
+    "volume_col": "volume",
+    "taker_buy_vol_col": "taker_buy_base_asset_volume",
+    "eps_scale": 1e-7,
+    "eps_min": 1e-12,
+    "epsilon": 1e-12
+}
+
+
+def _load_point_22_config(engine: Optional[BiasOverrideEngine] = None) -> Dict[str, Any]:
+    cfg = get_cached_point_config_with_engine_fallback("point_22", engine)
+    merged = dict(_DEFAULT_CONFIG)
+    if cfg:
+        merged.update(cfg)
+    return merged
 
 
 def compute_directional_delta_absorption(
@@ -24,44 +40,13 @@ def compute_directional_delta_absorption(
     close: Union[pd.Series, np.ndarray],
     volume: Union[pd.Series, np.ndarray],
     taker_buy_volume: Union[pd.Series, np.ndarray],
-    W_eps: int = 24,
-    eps_scale: float = 1e-7,
-    eps_min: float = 1e-12
+    W_eps: int = _DEFAULT_CONFIG["W_eps"],
+    eps_scale: float = _DEFAULT_CONFIG["eps_scale"],
+    eps_min: float = _DEFAULT_CONFIG["eps_min"],
+    eps: float = _DEFAULT_CONFIG["epsilon"]
 ) -> pd.Series:
     """
     Computes a fully vectorized, strictly bounded directional absorption indicator natively.
-    
-    MATHEMATICAL SPECIFICATION:
-    1. Numerator = IDV_t * (C_t - L_t) - (V_t - IDV_t) * (H_t - C_t)
-    2. Denominator = (H_t - L_t + epsilon_t) * V_t
-    3. Absorp_t = Numerator / Denominator
-    4. epsilon_t is evaluated dynamically (Point 14) using the structural variance 
-       of V_t locked perfectly out-of-sample (.shift(1)).
-    5. Output strictly bounded natively to exactly [-1.0, 1.0].
-    
-    Parameters
-    ----------
-    high : array-like
-        High prices array.
-    low : array-like
-        Low prices array.
-    close : array-like
-        Close prices array.
-    volume : array-like
-        Total Base Volume array (V_t).
-    taker_buy_volume : array-like
-        Taker Buy Base Volume array (IDV_t).
-    W_eps : int
-        Lookback window length for the rolling volume variance guard.
-    eps_scale : float
-        Standard deviation mapping multiplier.
-    eps_min : float
-        Absolute minimum hardware float floor protecting flat ranges.
-        
-    Returns
-    -------
-    pd.Series
-        Continuous, bounded [-1.0, 1.0] feature floating-point array (Slot 22).
     """
     is_series = isinstance(close, pd.Series)
     index = close.index if is_series else None
@@ -77,42 +62,33 @@ def compute_directional_delta_absorption(
     if N == 0:
         return pd.Series(dtype=float, index=index, name="delta_absorption")
         
-    # 1. Component Pre-Calculation
     dist_bottom = C - L
     dist_top = H - C
     total_range = H - L
     
     maker_sell_vol = V_t - IDV_t
     
-    # 2. Extract Dynamic Precision Guard (Point 14 Architecture)
     safe_std = np.std(V_t) if N > 0 else 1.0
     
     pad_V = np.pad(V_t, (W_eps - 1, 0), mode='constant', constant_values=np.mean(V_t))
     windows = np.lib.stride_tricks.sliding_window_view(pad_V, window_shape=W_eps)
     std_V_raw = np.std(windows, axis=1, ddof=1)
     
-    # Scrub potential NaNs on perfectly flat distribution slots
     std_V_raw = np.nan_to_num(std_V_raw, nan=0.0)
     
-    # Strict Causality Barrier (.shift(1)) natively mapped
     std_V_t = np.empty_like(std_V_raw)
     std_V_t[0] = safe_std
     std_V_t[1:] = std_V_raw[:-1]
     
     epsilon_t = np.maximum(std_V_t * eps_scale, eps_min)
     
-    # 3. Formulate the Absolute Delta Absorption Vector
     numerator = (IDV_t * dist_bottom) - (maker_sell_vol * dist_top)
     
-    # Safely lock the volume denominator preventing division by 0 natively
-    V_safe = np.maximum(V_t, 1e-12)
+    V_safe = np.maximum(V_t, eps)
     denominator = (total_range + epsilon_t) * V_safe
     
     Absorp_t = numerator / denominator
     
-    # 4. Strict Continuous Feature Bounding
-    # The mathematical formula is inherently structured to output between -1 and 1
-    # We clip mathematically exactly to scrub floating point distortions or boundary drift
     Absorp_t = np.nan_to_num(Absorp_t, nan=0.0, posinf=1.0, neginf=-1.0)
     Absorp_t = np.clip(Absorp_t, -1.0, 1.0)
     
@@ -120,31 +96,92 @@ def compute_directional_delta_absorption(
 
 
 def compute_point_22_override(
-    df: pd.DataFrame,
-    volume_col: str = "volume",
-    taker_buy_vol_col: str = "taker_buy_base_asset_volume",
-    engine: Optional[Any] = None,
-    symbol: str = ''
-) -> pd.Series:
+    raw_value: Optional[Union[pd.DataFrame, float]] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = '',
+    engine: Optional[BiasOverrideEngine] = None,
+    volume_col: Optional[str] = None,
+    taker_buy_vol_col: Optional[str] = None,
+    *args,
+    **kwargs
+) -> Union[pd.Series, Dict[str, Any], Any]:
     """
     Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Bypasses simplistic linear volume thresholds to isolate pure directional liquidity exhaustion natively.
+    
+    ACCESS PATTERN NOTE:
+    Uses the Hybrid Pragmatic Standard for config access:
+    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
+    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
     """
+    if isinstance(raw_value, pd.DataFrame):
+        df_in = raw_value
+        raw_val = 0.0
+    else:
+        df_in = df
+        raw_val = raw_value if raw_value is not None else 0.0
+
+    cfg = _load_point_22_config(engine)
+    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+
+    vol_name = volume_col if volume_col is not None else cfg["volume_col"]
+    tb_name = taker_buy_vol_col if taker_buy_vol_col is not None else cfg["taker_buy_vol_col"]
+    w_eps = int(cfg["W_eps"])
+    eps_scale = float(cfg["eps_scale"])
+    eps_min = float(cfg["eps_min"])
+    eps = float(cfg["epsilon"])
+
     try:
-        req_cols = ["high", "low", "close", volume_col, taker_buy_vol_col]
-        missing = [c for c in req_cols if c not in df.columns]
+        if df_in is None:
+            fallback_res = float(raw_val)
+            if engine is not None:
+                return engine.apply_override(point_id="22", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
+            return {"override": fallback_res, "diagnostics": diagnostics}
+
+        col_to_use = vol_name if vol_name in df_in.columns else "volume"
+        tb_to_use = tb_name if tb_name in df_in.columns else "taker_buy_base_asset_volume"
+        
+        req_cols = ["high", "low", "close", col_to_use, tb_to_use]
+        missing = [c for c in req_cols if c not in df_in.columns]
         
         if missing:
             raise ValueError(f"Missing required columns for Point 22: {missing}")
             
-        return compute_directional_delta_absorption(
-            high=df["high"],
-            low=df["low"],
-            close=df["close"],
-            volume=df[volume_col],
-            taker_buy_volume=df[taker_buy_vol_col]
+        result = compute_directional_delta_absorption(
+            high=df_in["high"],
+            low=df_in["low"],
+            close=df_in["close"],
+            volume=df_in[col_to_use],
+            taker_buy_volume=df_in[tb_to_use],
+            W_eps=w_eps,
+            eps_scale=eps_scale,
+            eps_min=eps_min,
+            eps=eps
         )
+        
+        if engine is not None:
+            final = engine.apply_override(
+                point_id="22",
+                raw_value=float(raw_val),
+                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
+                df=df_in,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(raw_value, (pd.Series, np.ndarray)):
+                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="delta_absorption")
+            return final
+            
+        return {"override": result, "diagnostics": diagnostics}
     except Exception as e:
         _logger.error(f"[POINT_22] Spread-Weighted Directional Delta Absorption failed for {symbol}: {e}")
-        # Fail-safe: Return neutralized 0.0 directional force on pipeline collapse
-        return pd.Series(0.0, index=df.index, name="delta_absorption")
+        fallback_res = pd.Series(0.0, index=df_in.index, name="delta_absorption") if df_in is not None else np.array([])
+        if engine is not None:
+            return engine.apply_override(
+                point_id="22",
+                raw_value=float(raw_val),
+                override_value=0.0,
+                df=df_in,
+                symbol=symbol,
+                error=str(e)
+            )
+        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
