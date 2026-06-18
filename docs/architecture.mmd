@@ -1,0 +1,67 @@
+flowchart TD
+    subgraph CFG["⚙️ CONFIG — the rulebook"]
+        P1["params_yaml.txt<br/>(paths, thresholds, filters)"]
+        P2["liquidity_tiers.yaml<br/>(tiers + point params)"]
+        LOADER["load_sovereign_config()<br/>get_sovereign_config()"]
+        P1 --> LOADER
+        P2 --> LOADER
+    end
+
+    EXT["🌐 Binance API<br/>(via ccxt)"]
+
+    subgraph ING["① INGESTION — download &amp; clean"]
+        DISC["discover_symbols()<br/>~530 USDT perps"]
+        FETCH["fetch_full_history()<br/>paginated + checkpoints + retries"]
+        QA["validate_and_fix_data()<br/>gaps / NaN / outliers / health 0-100"]
+        DISC --> FETCH --> QA
+    end
+
+    SHARDS[("💾 data/raw_shards/<br/>&lt;SYM&gt;_1h.parquet")]
+
+    subgraph MINE["② MINING — score each coin &amp; build DNA"]
+        ORCH["orchestrate_sovereign()<br/>structural veto + dual-mode"]
+        SLOTS["compute_slots_sovereign()<br/>8 structural slots (0,4,7-11,15)"]
+        VETO{"slot_15 veto<br/>weak? → reject"}
+        TIER["LiquidityClassifier<br/>(very_high … micro)"]
+        PTS["100 'points' / bias overrides<br/>point_01 … point_100"]
+        ENG["BiasOverrideEngine<br/>(which points fire?)"]
+        NEU["KronosPredictor<br/>neural slots 16-23<br/>(often 0 — model not loaded)"]
+        DNA["assemble 32-slot DNA<br/>+ confidence"]
+        CONF{"confidence ≥ min?"}
+        CLUST["HDBSCAN → phylum families"]
+        ORCH --> SLOTS --> VETO -->|pass| DNA
+        TIER --> ENG --> PTS --> DNA
+        NEU --> DNA
+        DNA --> CONF -->|yes| SIGS
+        CONF -->|no| DROP["dropped"]
+        SIGS --> CLUST
+    end
+
+    SIGS[("💾 data/signatures/individual/<br/>&lt;SYM&gt;_signature.parquet")]
+
+    subgraph ANA["③ ANALYSIS — evaluate &amp; report"]
+        BT["backtest / walk-forward / ablation"]
+        INSP["inspect_shards.py"]
+        REP["dashboards &amp; reports (.md/.html)"]
+    end
+
+    LOADER -.drives.-> ING
+    LOADER -.drives.-> MINE
+    EXT --> DISC
+    QA --> SHARDS
+    SHARDS --> ORCH
+    CLUST --> ANA
+    SIGS --> ANA
+
+    classDef cfg fill:#e8eaf6,stroke:#3f51b5,color:#1a237e;
+    classDef ing fill:#e3f2fd,stroke:#1976d2,color:#0d47a1;
+    classDef mine fill:#fff3e0,stroke:#ef6c00,color:#e65100;
+    classDef ana fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20;
+    classDef store fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c;
+    classDef ext fill:#fce4ec,stroke:#c2185b,color:#880e4f;
+    class P1,P2,LOADER cfg;
+    class DISC,FETCH,QA ing;
+    class ORCH,SLOTS,VETO,TIER,PTS,ENG,NEU,DNA,CONF,CLUST,DROP mine;
+    class BT,INSP,REP ana;
+    class SHARDS,SIGS store;
+    class EXT ext;
