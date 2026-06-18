@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_70")
 
@@ -87,75 +88,88 @@ def _causal_fisher_excess_kurtosis_kernel(
 
 def compute_point_70_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Rolling Fisher Excess Kurtosis (Adjusted Fourth Moment).
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_70", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data dataframe.
-    W_t : int/float/array
-        Dynamic lookback array driver.
-    epsilon_t : float/array
-        Numerical volatility safeguard variance floor driver.
-    target_col : str
-        Target column for return computation.
-    symbol : str
-        Optional asset identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series named "excess_kurtosis" strictly bound to df.index.
-    """
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
-        return pd.Series(name="excess_kurtosis", dtype=float)
+        return pd.Series(name="excess_kurtosis", dtype=np.float64)
         
     n = len(df)
     
-    # Extract returns to verify distributional tail-density
-    returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_variance_floor", 1e-8), dtype=np.float64)
+
+    try:
+        returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        returns_arr = np.ascontiguousarray(returns_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Localized JIT Kernel
-    kurtosis_arr = _causal_fisher_excess_kurtosis_kernel(
-        y_arr=returns_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(kurtosis_arr, index=df.index, name="excess_kurtosis")
-    logger.info(f"[POINT_70] Completed Fisher Excess Kurtosis Mapping for {symbol}")
-    
-    return result_series
+        kurtosis_arr = _causal_fisher_excess_kurtosis_kernel(
+            y_arr=returns_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(kurtosis_arr, index=df.index, name="excess_kurtosis", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="70",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="excess_kurtosis", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_70] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="excess_kurtosis", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="70",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 70 V5 Fisher Excess Kurtosis Smoke Test ===")
     
     np.random.seed(70)
-    n = 600
+    n = kwargs.get('n', cfg.get('n', 600))
     
     # 1. Normal distribution (Expect Kurtosis ~ 0)
     normal_rets = np.random.normal(0, 0.01, n)

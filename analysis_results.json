@@ -1,0 +1,1409 @@
+{
+  "01": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "warning, error",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "02": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "03": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "04": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "05": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "06": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "07": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "08": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "09": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "10": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "100": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "11": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "12": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "13": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "14": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "15": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "16": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "17": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "18": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "19": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 1,
+    "PriorsList": [
+      0.5
+    ],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "1 bare literals"
+    ]
+  },
+  "20": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "21": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "22": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "23": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "24": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "25": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "26": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "27": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "28": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 1,
+    "PriorsList": [
+      0.5
+    ],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "1 bare literals"
+    ]
+  },
+  "29": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "30": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "31": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "32": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "33": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "34": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "35": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "36": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "37": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "38": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "39": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "40": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "41": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "42": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "43": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 1,
+    "PriorsList": [
+      0.5
+    ],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "1 bare literals"
+    ]
+  },
+  "44": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "45": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "46": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "47": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "48": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "49": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "50": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "51": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "52": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "53": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "54": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "55": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "56": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "57": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "58": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "59": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "60": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "None",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "None",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "61": {
+    "Signature": "OK",
+    "Wiring": "Missing",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "warning, info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing engine kwarg",
+      "Missing contiguity wrappers"
+    ]
+  },
+  "62": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "63": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "64": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "65": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "66": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "67": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "warning, info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "68": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "69": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "70": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "71": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "warning, info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "72": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "73": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "74": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "75": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "76": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "77": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "78": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "79": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "80": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "81": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "82": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "83": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "84": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "85": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "86": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "87": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "88": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "89": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "90": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "91": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "92": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "93": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "94": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "95": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "96": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "warning, info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "97": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "98": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "Missing",
+    "NamedReturn": "OK",
+    "Logging": "info",
+    "Risk": "Medium",
+    "Issues": [
+      "Missing contiguity wrappers"
+    ]
+  },
+  "99": {
+    "Signature": "OK",
+    "Wiring": "OK",
+    "Priors": 0,
+    "PriorsList": [],
+    "Numba": "OK",
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "warning, info",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  }
+}

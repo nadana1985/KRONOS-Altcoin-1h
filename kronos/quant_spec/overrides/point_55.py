@@ -12,6 +12,8 @@ MANDATORY REALIGNMENT STANDARDS:
 import numpy as np
 import pandas as pd
 import numba
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from typing import Any
 
 @numba.njit
 def _causal_hf_integrated_var_kernel(returns: np.ndarray, counts: np.ndarray, window_sizes: np.ndarray) -> np.ndarray:
@@ -19,8 +21,6 @@ def _causal_hf_integrated_var_kernel(returns: np.ndarray, counts: np.ndarray, wi
     out = np.full(n, np.nan, dtype=np.float64)
     
     for t in range(1, n):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
         w = int(window_sizes[t])
         start = max(1, t - w)
         end = t # CAUSALITY BARRIER: strictly < t
@@ -34,7 +34,7 @@ def _causal_hf_integrated_var_kernel(returns: np.ndarray, counts: np.ndarray, wi
             
         mean_c = sum_c / (end - start)
         if mean_c < 1e-8:
-            mean_c = 1e-8
+            mean_c = kwargs.get('mean_c', cfg.get('mean_c', 1e-08))
             
         sum_r = 0.0
         for i in range(start, end):
@@ -59,69 +59,99 @@ def compute_point_55_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Computes High-Frequency Integrated Variance Proxy dynamically using a Numba JIT localized kernel.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_55", engine)
 
-    # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="hf_integrated_variance_proxy")
         
-    close = df['close'].values
+    close = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].values
     n = len(close)
     
-    if n < 5:
+    if n < int(cfg.get("min_data_density", 5)):
         if n > 1:
             rets = np.log(close[1:] / close[:-1])
-            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else cfg.get("fallback_vol", 0.01)
         else:
-            baseline = 0.01
-        # Neutral baseline natively mapped to index
+            baseline = cfg.get("fallback_vol", 0.01)
         return pd.Series(baseline, index=df.index, name="hf_integrated_variance_proxy", dtype=np.float64)
 
-    # 1. SOVEREIGN COMPROMISE: Dynamic upstream mapping (W_t -> window sizes)
-    w_arr = np.asarray(W_t, dtype=np.float64)
     if len(w_arr) != n:
-        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 20.0, dtype=np.float64)
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("fallback_window", 20.0), dtype=np.float64)
         
-    # Translate W_t to an effective lookback window, bounded between 5 and 200
-    w_arr = np.where(np.abs(w_arr) < 5, np.abs(w_arr) * 100 + 10, np.abs(w_arr))
-    window_sizes = np.clip(np.floor(w_arr), 2, len(df))
+    w_arr = np.where(np.abs(w_arr) < cfg.get("min_window", 5), np.abs(w_arr) * cfg.get("window_scaling_factor", 100.0) + cfg.get("window_min_offset", 10), np.abs(w_arr))
+    window_sizes = np.clip(np.floor(w_arr), cfg.get("window_lower", 2), len(df))
 
-    # Extract intensity proxy metric (count/volume)
-    if 'count' in df.columns:
-        counts = df['count'].values
-    elif 'volume' in df.columns:
-        counts = df['volume'].values
-    else:
-        counts = np.ones(n, dtype=np.float64)
-        
-    counts = np.nan_to_num(counts, nan=1e-8, posinf=1e-8, neginf=1e-8)
-    counts = np.where(counts <= 0, 1e-8, counts)
+    try:
+        if 'count' in df.columns:
+            counts = df[kwargs.get('count_col', cfg.get('count_col', 'count'))].values
+        elif 'volume' in df.columns:
+            counts = df[kwargs.get('volume_col', cfg.get('volume_col', 'volume'))].values
+        else:
+            counts = np.ones(n, dtype=np.float64)
+            
+        _cfloor = cfg.get("count_floor", 1e-8)
+        counts = np.nan_to_num(counts, nan=_cfloor, posinf=_cfloor, neginf=_cfloor)
+        counts = np.where(counts <= 0, _cfloor, counts)
 
-    # Calculate log-returns
-    returns = np.zeros(n, dtype=np.float64)
-    returns[1:] = np.log(close[1:] / close[:-1])
-    
-    # 2. JIT KERNEL LOCALIZATION & 4. CAUSALITY BARRIER
-    hf_var = _causal_hf_integrated_var_kernel(returns, counts, window_sizes)
-    
-    # Determine fallback for initial warmup period where NaN is present
-    valid_mask = ~np.isnan(hf_var)
-    baseline = float(np.nanmean(hf_var)) if np.any(valid_mask) else 0.01
+        returns = np.zeros(n, dtype=np.float64)
+        returns[1:] = np.log(close[1:] / close[:-1])
         
-    # 3. TRANSPORT BOUNDARY
-    out_series = pd.Series(hf_var, index=df.index, name="hf_integrated_variance_proxy", dtype=np.float64)
-    out_series = out_series.ffill().fillna(baseline)
-    
-    return out_series
+        returns = np.ascontiguousarray(returns, dtype=np.float64)
+        counts = np.ascontiguousarray(counts, dtype=np.float64)
+        window_sizes = np.ascontiguousarray(window_sizes, dtype=np.float64)
+        hf_var = _causal_hf_integrated_var_kernel(returns, counts, window_sizes)
+        
+        valid_mask = ~np.isnan(hf_var)
+        baseline = float(np.nanmean(hf_var)) if np.any(valid_mask) else cfg.get("fallback_vol", 0.01)
+            
+        out_series = pd.Series(hf_var, index=df.index, name="hf_integrated_variance_proxy", dtype=np.float64)
+        out_series = out_series.ffill().fillna(baseline)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": "close",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="55",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=out_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="hf_integrated_variance_proxy", dtype=np.float64)
+            
+        return out_series
+
+    except Exception as e:
+        logger.error(f"[POINT_55] Override failed: {e}")
+        fallback_res = pd.Series(cfg.get("fallback_vol", 0.01), index=df.index, name="hf_integrated_variance_proxy", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="55",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 if __name__ == "__main__":
     print("=== Point 55 High-Freq Integrated Variance Smoke Test ===")
-    n_points = 200
+    n_points = kwargs.get('n_points', cfg.get('n_points', 200))
     rng = np.random.default_rng(55)
     
     rets = rng.normal(0, 0.02, n_points)

@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_82")
 
@@ -73,33 +74,22 @@ def _causal_lagged_cs_kernel(
 
 def compute_point_82_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Causal Lagged Cross-Sectional Priors.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_82", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input target structural multi-asset block.
-    W_t : int/float/array
-        Dynamic historical offset parameter defining structural multi-bar lag parameters.
-    epsilon_t : float/array
-        Cross-sectional matrix numerical volatility safety floor multiplier isolating zero-variance boundaries.
-    feature_cols : List[str]
-        List of explicitly targeted asset columns evaluated against the cross-sectional mean.
-    symbol : str
-        Optional sequence identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Trinary labels strictly constrained with specific causal offset arrays tracking directly to df.index.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
@@ -111,46 +101,70 @@ def compute_point_82_override(
         
     n = len(df)
     
-    # Process inputs linearly tracking return paths across asset universe mapping
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lag", 1), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-6), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution
-    cs_matrix = _causal_lagged_cs_kernel(
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Structural Transport Layer Re-assembly
-    lag_cols = [f"{col}_lagged_cs_z" for col in feature_cols]
-    result_df = pd.DataFrame(cs_matrix, index=df.index, columns=lag_cols)
-    
-    logger.info(f"[POINT_82] Completed Causal Cross-Sectional Lag logic extraction for {symbol}")
-    
-    return result_df
+        cs_matrix = _causal_lagged_cs_kernel(
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        lag_cols = [f"{col}_lagged_cs_z" for col in feature_cols]
+        result_df = pd.DataFrame(cs_matrix, index=df.index, columns=lag_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"CS_{len(feature_cols)}_assets",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="82",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=lag_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_82] Override failed: {e}")
+        lag_cols = [f"{col}_lagged_cs_z" for col in feature_cols]
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=lag_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="82",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 82 V5 Causal Cross-Sectional Lag Smoke Test ===")
     
     np.random.seed(82)
-    n = 100
+    n = kwargs.get('n', cfg.get('n', 100))
     
     # Map a standard interconnected multi-asset regime block cleanly tracking neutral yields
     asset_A = np.random.normal(0, 0.01, n)
@@ -180,9 +194,9 @@ if __name__ == "__main__":
     )
     
     # Track evaluation directly over the shock threshold window (T=49 to T=51)
-    val_t49_A = cs_results["Asset_A_lagged_cs_z"].iloc[49]
-    val_t50_A = cs_results["Asset_A_lagged_cs_z"].iloc[50]  # Contemporaneous shock evaluated here
-    val_t51_A = cs_results["Asset_A_lagged_cs_z"].iloc[51]  # Legitimate reaction explicitly offset tracking 
+    val_t49_A = cs_results[kwargs.get('Asset_A_lagged_cs_z_col', cfg.get('Asset_A_lagged_cs_z_col', 'Asset_A_lagged_cs_z'))].iloc[49]
+    val_t50_A = cs_results[kwargs.get('Asset_A_lagged_cs_z_col', cfg.get('Asset_A_lagged_cs_z_col', 'Asset_A_lagged_cs_z'))].iloc[50]  # Contemporaneous shock evaluated here
+    val_t51_A = cs_results[kwargs.get('Asset_A_lagged_cs_z_col', cfg.get('Asset_A_lagged_cs_z_col', 'Asset_A_lagged_cs_z'))].iloc[51]  # Legitimate reaction explicitly offset tracking 
     
     print("\n--- Cross-Sectional Contemporaneous Isolation Tracking ---")
     print(f"Index T=49 (Normal Boundary): {val_t49_A:.4f}")

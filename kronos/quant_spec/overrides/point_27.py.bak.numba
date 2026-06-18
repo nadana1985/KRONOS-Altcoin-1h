@@ -1,0 +1,140 @@
+"""
+Point 27: Static Order Slicing Metrics - Power-Law Slicing Exponent Estimator
+(Vectorized Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_27")
+
+
+
+
+
+def compute_power_law_slicing_exponent(
+    volume: Union[pd.Series, np.ndarray],
+    trade_count: Union[pd.Series, np.ndarray],
+    W: int = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes continuous Pareto tail parameters modeling real-time institutional execution natively.
+    """
+    is_series = isinstance(volume, pd.Series)
+    index = volume.index if is_series else None
+    
+    V_t = np.asarray(volume, dtype=float)
+    Count_t = np.asarray(trade_count, dtype=float)
+    
+    N = len(V_t)
+    
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="power_law_exponent")
+        
+    Count_safe = np.maximum(Count_t, eps)
+    S_bar = V_t / Count_safe
+    S_bar_safe = np.maximum(S_bar, eps)
+    
+    safe_mean = np.mean(S_bar_safe) if N > 0 else 1.0
+    pad_S = np.pad(S_bar_safe, (W - 1, 0), mode='constant', constant_values=safe_mean)
+    windows = np.lib.stride_tricks.sliding_window_view(pad_S, window_shape=W)
+    
+    S_min_raw = np.min(windows, axis=1, keepdims=True)
+    S_min_safe = np.maximum(S_min_raw, eps)
+    
+    log_ratio_windows = np.log(windows / S_min_safe)
+    sum_log_raw = np.sum(log_ratio_windows, axis=1)
+    
+    sum_log_safe = np.maximum(sum_log_raw, eps)
+    alpha_raw = W / sum_log_safe
+    
+    alpha_t = np.empty_like(alpha_raw)
+    alpha_t[0] = np.mean(alpha_raw) if N > 0 else 1.0
+    alpha_t[1:] = alpha_raw[:-1]
+    
+    alpha_t = np.nan_to_num(alpha_t, nan=1.0, posinf=1e6, neginf=1.0)
+    
+    return pd.Series(alpha_t, index=index, name="power_law_exponent")
+
+
+def compute_point_27_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_27", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_27] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    vol_name = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    tc_name = kwargs.get("trade_count_col", cfg.get("trade_count_col", "trade_count"))
+    
+    actual_vol = vol_name if vol_name in df.columns else ("volume" if "volume" in df.columns else None)
+    actual_cnt = tc_name if tc_name in df.columns else ("number_of_trades" if "number_of_trades" in df.columns else ("count" if "count" in df.columns else None))
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": actual_vol,
+        "config_snapshot": dict(cfg)
+    })
+
+    w_val = int(kwargs.get("W", cfg.get("W", w_arr[-1] if len(w_arr) > 0 else 50)))
+    eps = float(cfg[kwargs.get('epsilon_col', cfg.get('epsilon_col', 'epsilon'))])
+
+    try:
+        if actual_vol is None or actual_cnt is None:
+            raise ValueError(f"Missing required columns for Point 27: volume_col={vol_name}, trade_count_col={tc_name}")
+            
+        result = compute_power_law_slicing_exponent(
+            volume=df[actual_vol],
+            trade_count=df[actual_cnt],
+            W=w_val,
+            eps=eps
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="27",
+                raw_value=pd.Series(df[actual_vol], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="power_law_exponent")
+            
+        return pd.Series(result, index=df.index, name="power_law_exponent")
+    except Exception as e:
+        _logger.error(f"[POINT_27] Power-Law Slicing Exponent Extraction failed for {symbol}: {e}")
+        fallback_res = pd.Series(1.0, index=df.index, name="power_law_exponent")
+        if engine is not None:
+            engine.apply_override(
+                point_id="27",
+                raw_value=pd.Series(1.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

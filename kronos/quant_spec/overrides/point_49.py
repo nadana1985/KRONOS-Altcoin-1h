@@ -9,6 +9,7 @@ import logging
 import numba
 import numpy as np
 import pandas as pd
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_49")
 
@@ -73,24 +74,62 @@ def compute_point_49_override(
     W_t: np.ndarray,
     epsilon_t: np.ndarray,
     target_col: str = "close",
-    symbol: str = ''
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    """
-    N = len(df)
-
-    w_arr = np.clip(W_t.astype(int), 2, N)
-    eps_arr = np.maximum(epsilon_t.astype(float), 1e-15)
-
-    close = df[target_col].values.astype(float)
-    close = np.nan_to_num(close, nan=1e-12)
-
-    # Compute log returns R_t
-    r = np.zeros(N)
-    r[1:] = np.log(close[1:] / np.maximum(close[:-1], 1e-12))
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_49", engine)
     
-    z_asym = _compute_asym_z_score(r, w_arr, eps_arr, 1e-12)
+    N = len(df)
+    w_arr = np.clip(W_t.astype(int), 2, N)
+    eps_arr = np.maximum(epsilon_t.astype(float), cfg.get("epsilon_floor", 1e-15))
 
-    # 5. Transport Boundary: cast back to pd.Series strictly aligned to df.index
-    return pd.Series(z_asym, index=df.index, name="z_asym")
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": target_col,
+        "config_snapshot": dict(cfg)
+    })
+
+    try:
+        close = df[target_col].values.astype(float)
+        close = np.nan_to_num(close, nan=cfg.get("small_epsilon", 1e-12))
+
+        r = np.zeros(N)
+        r[1:] = np.log(close[1:] / np.maximum(close[:-1], cfg.get("small_epsilon", 1e-12)))
+        
+        r = np.ascontiguousarray(r, dtype=np.float64)
+        w_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        z_asym = _compute_asym_z_score(r, w_arr, eps_arr, cfg.get("small_epsilon", 1e-12))
+
+        result_series = pd.Series(z_asym, index=df.index, name="z_asym")
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="49",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="z_asym")
+            
+        return result_series
+
+    except Exception as e:
+        _logger.error(f"[POINT_49] Asymmetric Scale Normalizer failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="z_asym")
+        if engine is not None:
+            engine.apply_override(
+                point_id="49",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

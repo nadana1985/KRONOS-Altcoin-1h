@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,58 +21,109 @@ _logger = logging.getLogger("kronos.bias_override.point_28")
 
 
 
-def compute_hurst_adaptive_lifespan(
-    close: Union[pd.Series, np.ndarray],
-    W_anchor: int = None,
-    N_min: int = None,
-    N_max: int = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _compute_point_28_kernel(
+    C: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    N_min: int,
+    N_max: int,
+) -> np.ndarray:
     """
-    Computes dynamic, non-linear integer limits extracting localized Hurst profile sequences natively.
+    JIT Kernel: Hurst-Adaptive Volume Profile Lifespan per bar.
+
+    For each bar t (causal window [t-W:t-1], shift-1):
+      log_ret[t] = log(max(C[t], eps) / max(C[t-1], eps))
+      Window = log_ret[start:t]
+      Y = window - mean(window)
+      Z = cumsum(Y)  (tracked in-loop)
+      R = max(Z) - min(Z)
+      S = std(window, ddof=1)  via Welford
+      H = log(max(R/S, eps)) / log(W)
+      N_adaptive = round(clip(N_min + (N_max - N_min) * (1 - H), N_min, N_max))
+
+    Equivalent to: original shift(1) sliding_window_view R/S approach.
+    Returns float64; caller casts to int64.
     """
-    is_series = isinstance(close, pd.Series)
-    index = close.index if is_series else None
-    
-    C = np.asarray(close, dtype=float)
-    N = len(C)
-    
-    if N == 0:
-        return pd.Series(dtype=int, index=index, name="adaptive_profile_lifespan")
-        
-    C_safe = np.maximum(C, eps)
-    
-    log_ret = np.zeros(N)
-    log_ret[1:] = np.log(C_safe[1:] / C_safe[:-1])
-    
-    safe_mean = np.mean(log_ret) if N > 0 else 0.0
-    pad_r = np.pad(log_ret, (W_anchor - 1, 0), mode='constant', constant_values=safe_mean)
-    windows = np.lib.stride_tricks.sliding_window_view(pad_r, window_shape=W_anchor)
-    
-    m = np.mean(windows, axis=1, keepdims=True)
-    Y = windows - m
-    Z = np.cumsum(Y, axis=1)
-    
-    R = np.max(Z, axis=1) - np.min(Z, axis=1)
-    S = np.std(windows, axis=1, ddof=1)
-    
-    S_safe = np.maximum(S, eps)
-    RS = R / S_safe
-    
-    H_raw = np.log(np.maximum(RS, eps)) / np.log(W_anchor)
-    
-    H_raw = np.nan_to_num(H_raw, nan=0.5, posinf=1.0, neginf=0.0)
-    H_raw = np.clip(H_raw, 0.0, 1.0)
-    
-    H_t = np.empty_like(H_raw)
-    H_t[0] = 0.5 
-    H_t[1:] = H_raw[:-1]
-    
-    N_adaptive_raw = N_min + (N_max - N_min) * (1.0 - H_t)
-    N_adaptive_t = np.round(N_adaptive_raw).astype(int)
-    N_adaptive_t = np.clip(N_adaptive_t, N_min, N_max)
-    
-    return pd.Series(N_adaptive_t, index=index, name="adaptive_profile_lifespan")
+    n = len(C)
+    out = np.empty(n, dtype=np.float64)
+    mid = 0.5 * (N_min + N_max)  # neutral fallback
+
+    # Pre-compute log_ret
+    log_ret = np.zeros(n, dtype=np.float64)
+    for i in range(1, n):
+        eps = epsilon_t[i]
+        c0 = C[i - 1] if C[i - 1] > eps else eps
+        c1 = C[i]     if C[i]     > eps else eps
+        log_ret[i] = np.log(c1 / c0)
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 2:
+            w = 2
+        start = max(0, t - w)
+        count = t - start  # [start, t-1] strictly causal
+
+        if count < 2:
+            out[t] = mid
+            continue
+
+        # Pass 1: mean of window (needed for Y = window - mean)
+        s = 0.0
+        for i in range(start, t):
+            s += log_ret[i]
+        mean_r = s / count
+
+        # Pass 2: single-pass cumsum range (R) + Welford std (S)
+        # Z is the cumulative sum of deviations from mean
+        z = 0.0
+        z_max = 0.0
+        z_min = 0.0
+        wf_m  = 0.0
+        wf_m2 = 0.0
+        c = 0
+        for i in range(start, t):
+            dev = log_ret[i] - mean_r
+            z  += dev
+            if z > z_max:
+                z_max = z
+            if z < z_min:
+                z_min = z
+            # Welford std
+            c += 1
+            delta  = log_ret[i] - wf_m
+            wf_m  += delta / c
+            delta2 = log_ret[i] - wf_m
+            wf_m2 += delta * delta2
+
+        R = z_max - z_min
+        S = (wf_m2 / (c - 1)) ** 0.5 if c > 1 else eps
+
+        rs = R / S if S > eps else eps
+        if rs < eps:
+            rs = eps
+        log_w = np.log(float(w)) if w > 1 else 1.0
+        H = np.log(rs) / log_w
+
+        # Clip H to [0, 1]
+        if H < 0.0:
+            H = 0.0
+        if H > 1.0:
+            H = 1.0
+        if H != H:  # NaN
+            H = 0.5
+
+        n_raw = N_min + (N_max - N_min) * (1.0 - H)
+        # Round and clip
+        n_int = int(n_raw + 0.5)  # manual round
+        if n_int < N_min:
+            n_int = N_min
+        if n_int > N_max:
+            n_int = N_max
+        out[t] = float(n_int)
+
+    return out
 
 
 def compute_point_28_override(
@@ -82,76 +134,69 @@ def compute_point_28_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    V5 Hurst-Adaptive Profile Lifespans
+    Strictly returns a Series.
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_28", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_28] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float((kwargs["N_min"] + kwargs["N_max"]) / 2)
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else float((kwargs["N_min"] + kwargs["N_max"]) / 2)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    w_anchor = W_anchor if W_anchor is not None else int(cfg["W_anchor"])
-    n_min_val = N_min if N_min is not None else int(cfg["N_min"])
-    n_max_val = N_max if N_max is not None else int(cfg["N_max"])
-    eps = float(cfg["epsilon"])
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    close_col = kwargs.get("close_col", cfg.get("close_col", "close"))
+    n_min_val = int(kwargs.get("N_min",   cfg.get("N_min",   10)))
+    n_max_val = int(kwargs.get("N_max",   cfg.get("N_max",   100)))
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": close_col,
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="28", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
+        if close_col not in df.columns:
+            raise ValueError(f"Missing required '{close_col}' column for Point 28")
 
-        req_cols = ["close"]
-        missing = [c for c in req_cols if c not in df_in.columns]
-        
-        if missing:
-            raise ValueError(f"Missing required columns for Point 28: {missing}")
-            
-        result = compute_hurst_adaptive_lifespan(
-            close=df_in["close"],
-            W_anchor=w_anchor,
-            N_min=n_min_val,
-            N_max=n_max_val,
-            eps=eps
-        )
-        
+        # Array Extraction & Alignment
+        C_arr = np.ascontiguousarray(df[close_col].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_float = _compute_point_28_kernel(C_arr, w_arr, eps_arr, n_min_val, n_max_val)
+
+        # Index Repackaging — kernel returns float; cast to int for downstream
+        result = pd.Series(result_float.astype(np.int64), index=df.index, name="adaptive_profile_lifespan")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="28",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series((n_min_val + n_max_val) / 2, index=df.index),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="adaptive_profile_lifespan")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="adaptive_profile_lifespan")
+
+        return pd.Series(result, index=df.index, name="adaptive_profile_lifespan")
     except Exception as e:
         _logger.error(f"[POINT_28] Hurst-Adaptive Profile Extrapolation failed for {symbol}: {e}")
         median_N = int((n_min_val + n_max_val) / 2)
-        fallback_res = pd.Series(median_N, index=df_in.index, name="adaptive_profile_lifespan") if df_in is not None else np.array([])
+        fallback_res = pd.Series(median_N, index=df.index, name="adaptive_profile_lifespan")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="28",
-                raw_value=float(raw_val),
-                override_value=float(median_N),
-                df=df_in,
+                raw_value=pd.Series(median_N, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

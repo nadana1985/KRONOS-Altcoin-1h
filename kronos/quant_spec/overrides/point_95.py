@@ -10,6 +10,7 @@ from typing import Any, Union, Optional
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_95")
 
@@ -58,46 +59,78 @@ def _compute_slippage_decay_kernel(metrics: np.ndarray, W_t: np.ndarray, epsilon
 
 def compute_point_95_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    metric_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
     """
-    Structural Slippage Decay Modeler Adapter.
+    V5 Structural Slippage Decay Modeler Adapter.
     """
-    if df.empty or metric_col not in df.columns:
-        return pd.Series(0.0, index=df.index, name="slippage_decay_factor")
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_95", engine)
+    
+    metric_col = kwargs.get("metric_col", cfg.get("metric_col", "close"))
+    if df is None or df.empty or metric_col not in df.columns:
+        return pd.Series(name="slippage_decay_factor", dtype=np.float64)
         
     n = len(df)
-    
-    metrics_arr = pd.to_numeric(df[metric_col], errors="coerce").fillna(0.0).values
-    
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        epsilon_t_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        epsilon_t_arr = epsilon_t
-    else:
-        epsilon_t_arr = np.full(n, float(epsilon_t))
-        
-    decay_arr = _compute_slippage_decay_kernel(metrics_arr, W_t_arr, epsilon_t_arr)
-    
-    logger.info(f"[POINT_95] Completed Structural Slippage Decay explicitly organically smoothly mathematically properly natively explicitly naturally intelligently for {symbol}")
-    
-    return pd.Series(decay_arr, index=df.index, name="slippage_decay_factor")
 
-if __name__ == "__main__":
-    print("=== Point 95 V5 Slippage Decay Modeler Smoke Test ===")
-    np.random.seed(95)
-    n = 100
-    test_df = pd.DataFrame({"close": np.random.randn(n).cumsum()}, index=pd.date_range("2021-01-01", periods=n))
-    decay_results = compute_point_95_override(test_df, W_t=10, epsilon_t=2.5, symbol="TEST95")
-    print(decay_results.tail())
+    _W = np.asarray(W_t, dtype=np.float64)
+    if _W.ndim == 0 or len(_W) == 1:
+        w_arr = np.full(n, float(_W.item() if _W.ndim == 0 else _W[0]))
+    elif len(_W) != n:
+        w_arr = np.full(n, float(_W[-1]) if len(_W) > 0 else float(cfg.get("default_lookback", 20.0)))
+    else:
+        w_arr = _W
+
+    _eps = np.asarray(epsilon_t, dtype=np.float64)
+    if _eps.ndim == 0 or len(_eps) == 1:
+        eps_arr = np.full(n, float(_eps.item() if _eps.ndim == 0 else _eps[0]))
+    elif len(_eps) != n:
+        eps_arr = np.full(n, float(_eps[-1]) if len(_eps) > 0 else float(cfg.get("default_epsilon", 0.1)))
+    else:
+        eps_arr = _eps
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if n > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if n > 0 else None,
+        "input_target": metric_col,
+        "config_snapshot": dict(cfg)
+    })
+        
+    try:
+        metrics_arr = pd.to_numeric(df[metric_col], errors="coerce").fillna(0.0).values
+        metrics_arr = np.ascontiguousarray(metrics_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        epsilon_t_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        decay_arr = _compute_slippage_decay_kernel(metrics_arr, W_t_arr, epsilon_t_arr)
+        result_series = pd.Series(decay_arr, index=df.index, name="slippage_decay_factor", dtype=np.float64)
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="95",
+                raw_value=pd.Series(0.0, index=df.index, dtype=np.float64),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="slippage_decay_factor", dtype=np.float64)
+            
+        return result_series
+    except Exception as e:
+        logger.error(f"[POINT_95] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="slippage_decay_factor", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="95",
+                raw_value=pd.Series(0.0, index=df.index, dtype=np.float64),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

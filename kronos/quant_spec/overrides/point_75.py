@@ -17,6 +17,7 @@ from typing import Any, List, Optional, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_75")
 
@@ -105,85 +106,98 @@ def _causal_vif_kernel(
 
 def compute_point_75_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Variance Inflation Factor (VIF) Multi-Feature Filtering Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_75", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data containing the specific target feature matrices.
-    W_t : int/float/array
-        Dynamic rolling regression correlation window size.
-    epsilon_t : float/array
-        Matrix inverse regularization stabilization ridge floor.
-    feature_cols : List[str]
-        List of specific features to run collinearity checks across.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame of tracking VIF coefficients cleanly matching feature headers, mapped to df.index.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
     if feature_cols is None:
-        # Fallback dynamically maps all strictly numeric floats if columns are unspecified
         feature_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
         
-    # Isolate matrix array block safely
-    X_df = df[feature_cols].copy()
-    
-    # Calculate explicit returns for stationary evaluation
-    X_df = X_df.pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
+    if not feature_cols:
+        return pd.DataFrame(index=df.index)
+        
     n = len(df)
     
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-5), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].copy()
+        X_df = X_df.pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Multicollinearity JIT Kernel
-    vif_matrix = _causal_vif_kernel(
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    vif_cols = [f"{col}_vif" for col in feature_cols]
-    result_df = pd.DataFrame(vif_matrix, index=df.index, columns=vif_cols)
-    
-    logger.info(f"[POINT_75] Completed VIF Multi-Feature tracking for {symbol}")
-    
-    return result_df
+        vif_matrix = _causal_vif_kernel(
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        vif_cols = [f"{col}_vif" for col in feature_cols]
+        result_df = pd.DataFrame(vif_matrix, index=df.index, columns=vif_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"{len(feature_cols)}_features",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="75",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=vif_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_75] Override failed: {e}")
+        vif_cols = [f"{col}_vif" for col in feature_cols]
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=vif_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="75",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 75 V5 VIF Filter Engine Smoke Test ===")
     
     np.random.seed(75)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Generate Independent Features
     feature_1 = np.random.normal(0, 0.01, n)
@@ -213,11 +227,11 @@ if __name__ == "__main__":
     target = vif_results.iloc[900]
     
     print("\n--- VIF Coefficient Matrix Check ---")
-    print(f"F1 (Collinear Target) VIF: {target['f1_vif']:.4f}")
-    print(f"F2 (Independent Feature) VIF: {target['f2_vif']:.4f}")
-    print(f"F3 (Collinear Shadow) VIF: {target['f3_vif']:.4f}")
+    print(f"F1 (Collinear Target) VIF: {target[kwargs.get('f1_vif_col', cfg.get('f1_vif_col', 'f1_vif'))]:.4f}")
+    print(f"F2 (Independent Feature) VIF: {target[kwargs.get('f2_vif_col', cfg.get('f2_vif_col', 'f2_vif'))]:.4f}")
+    print(f"F3 (Collinear Shadow) VIF: {target[kwargs.get('f3_vif_col', cfg.get('f3_vif_col', 'f3_vif'))]:.4f}")
     
     # True multi-collinear targets exceed VIF scores of 10.0+
     # Independent vectors typically hover close to ~1.0
-    success = (target["f1_vif"] > 10.0) and (target["f3_vif"] > 10.0) and (target["f2_vif"] < 3.0)
+    success = (target[kwargs.get('f1_vif_col', cfg.get('f1_vif_col', 'f1_vif'))] > 10.0) and (target[kwargs.get('f3_vif_col', cfg.get('f3_vif_col', 'f3_vif'))] > 10.0) and (target[kwargs.get('f2_vif_col', cfg.get('f2_vif_col', 'f2_vif'))] < 3.0)
     print(f"\nOperational Check: Did VIF accurately separate collinear structural bloat from independence? {success}")

@@ -9,7 +9,7 @@ import logging
 from typing import Union, Optional, Any, Dict
 import numpy as np
 import pandas as pd
-import numba
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,20 +20,21 @@ _logger = logging.getLogger("kronos.bias_override.point_20")
 
 
 
-@numba.njit(cache=True)
-def _rolling_shannon_entropy_numba(V: np.ndarray, w_arr: np.ndarray, n_bins: int) -> np.ndarray:
+@njit(cache=True)
+def _rolling_shannon_entropy_numba(V: np.ndarray, lookback: int, n_bins: int) -> np.ndarray:
     """
     Numba-compiled rolling histogram-based Shannon Entropy calculator.
     Guarantees a mathematically sound PMF (simplex constraints) for every window.
     """
     n = len(V)
     out = np.zeros(n, dtype=np.float64)
-    if n < lookback:
+    if n < 1:
         return out
         
-    for t in range(lookback - 1, n):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
+    for t in range(n):
+        if t < lookback or lookback < 1:
+            out[t] = 0.0
+            continue
         window_data = V[t - lookback : t]
         
         # Determine range for localized quantile state bins
@@ -83,41 +84,9 @@ def _rolling_shannon_entropy_numba(V: np.ndarray, w_arr: np.ndarray, n_bins: int
         out[t] = entropy / max_entropy if max_entropy > 0.0 else 0.0
         
     # Backfill warm-up period
-    for t in range(lookback - 1):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
-        out[t] = out[lookback - 1]
+    pass  # warm-up handled by initial zeros
         
     return out
-
-
-def compute_normalized_shannon_count_entropy(
-    volume: Union[pd.Series, np.ndarray],
-    trade_count: Union[pd.Series, np.ndarray],
-    W_eps: int = None,
-    n_bins: int = None,
-    eps: float = None
-) -> pd.Series:
-    """
-    Computes Shannon Count Entropy based on trade sizes normalized to a valid PMF rolling window.
-    """
-    is_series = isinstance(volume, pd.Series)
-    index = volume.index if is_series else None
-    
-    V_t = np.asarray(volume, dtype=float)
-    Count_t = np.asarray(trade_count, dtype=float)
-    
-    # Calculate trade sizes equivalent (V_t / Count_t)
-    trade_sizes = V_t / np.maximum(Count_t, eps)
-    trade_sizes = np.nan_to_num(trade_sizes, nan=0.0, posinf=0.0, neginf=0.0)
-    
-    entropy_arr = _rolling_shannon_entropy_numba(trade_sizes, W_eps, n_bins)
-    
-    # Scrub outputs from potential floating point irregularities
-    entropy_arr = np.nan_to_num(entropy_arr, nan=0.0, posinf=0.0, neginf=0.0)
-    entropy_arr = np.clip(entropy_arr, 0.0, 1.0)
-    
-    return pd.Series(entropy_arr, index=index, name="shannon_entropy")
 
 
 def compute_point_20_override(
@@ -127,78 +96,80 @@ def compute_point_20_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_20", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.5
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.5
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_20] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    volume_col = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    trade_count_col = kwargs.get("trade_count_col", cfg.get("trade_count_col", "count"))
+
+    actual_vol = volume_col if volume_col in df.columns else ("volume" if "volume" in df.columns else None)
+    actual_cnt = trade_count_col if trade_count_col in df.columns else ("number_of_trades" if "number_of_trades" in df.columns else None)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": actual_vol,
+        "config_snapshot": dict(cfg)
+    })
     
-    v_col = volume_col if volume_col is not None else cfg["volume_col"]
-    tc_col = trade_count_col if trade_count_col is not None else cfg["trade_count_col"]
-    w_eps = int(cfg["W_eps"])
-    n_bins = int(cfg["n_bins"])
-    eps = float(cfg["epsilon"])
+    w_eps = int(kwargs.get("W_eps", cfg.get("W_eps", w_arr[-1] if len(w_arr) > 0 else 100)))
+    n_bins = int(kwargs.get("n_bins", cfg.get("n_bins", 10)))
+    eps = float(kwargs.get("epsilon", cfg.get("epsilon", 1e-10)))
     
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="20", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        # Map fields if standard columns are missing but alternative exists
-        actual_vol = v_col if v_col in df_in.columns else ("volume" if "volume" in df_in.columns else None)
-        actual_cnt = tc_col if tc_col in df_in.columns else ("number_of_trades" if "number_of_trades" in df_in.columns else None)
-        
         if actual_vol is None or actual_cnt is None:
-            raise ValueError(f"Missing required columns for Point 20: volume_col={v_col}, trade_count_col={tc_col}")
-            
-        new_val = compute_normalized_shannon_count_entropy(
-            volume=df_in[actual_vol],
-            trade_count=df_in[actual_cnt],
-            W_eps=w_eps,
-            n_bins=n_bins,
-            eps=eps
-        )
-        
+            raise ValueError(f"Missing required columns for Point 20: volume_col={volume_col}, trade_count_col={trade_count_col}")
+
+        # Array Extraction & Alignment
+        V_arr   = np.ascontiguousarray(df[actual_vol].values, dtype=np.float64)
+        TC_arr  = np.ascontiguousarray(df[actual_cnt].values, dtype=np.float64)
+        eps_val = float(eps_arr[-1]) if len(eps_arr) > 0 else eps
+
+        # Pre-process trade sizes (O(N), no rolling — stays in Python layer)
+        trade_sizes = V_arr / np.maximum(TC_arr, eps_val)
+        trade_sizes = np.nan_to_num(trade_sizes, nan=0.0, posinf=0.0, neginf=0.0)
+        trade_sizes = np.ascontiguousarray(trade_sizes, dtype=np.float64)
+
+        # JIT Boundary
+        entropy_arr = _rolling_shannon_entropy_numba(trade_sizes, w_eps, n_bins)
+        entropy_arr = np.nan_to_num(entropy_arr, nan=0.0, posinf=0.0, neginf=0.0)
+        entropy_arr = np.clip(entropy_arr, 0.0, 1.0)
+
+        # Index Repackaging
+        result = pd.Series(entropy_arr, index=df.index, name="shannon_entropy")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="20",
-                raw_value=float(raw_val),
-                override_value=float(new_val.iloc[-1]) if len(new_val) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[actual_vol], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="shannon_entropy")
-            return final
-            
-        return {"override": new_val, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="shannon_entropy")
+
+        return pd.Series(result, index=df.index, name="shannon_entropy")
     except Exception as e:
         _logger.error(f"[POINT_20] Normalized Shannon Count Entropy failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="shannon_entropy") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="shannon_entropy")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="20",
-                raw_value=float(raw_val),
-                override_value=0.0,
-                df=df_in,
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

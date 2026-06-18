@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_81")
 
@@ -35,7 +36,7 @@ def _prim_mst(distance_matrix: np.ndarray, p: int) -> np.ndarray:
     num_edges = 0
     
     while num_edges < p - 1:
-        minimum = 1e12
+        minimum = kwargs.get('minimum', cfg.get('minimum', 1000000000000.0))
         u = -1
         v = -1
         for i in range(p):
@@ -140,6 +141,7 @@ def _causal_mst_kernel(
                 dist_matrix[j, k] = 1e6
                 
     # Execution 5: Natively Extract The Minimum Spanning Tree
+    dist_matrix = np.ascontiguousarray(dist_matrix, dtype=np.float64)
     mst_adj_matrix = _prim_mst(dist_matrix, p)
     
     return mst_adj_matrix
@@ -147,34 +149,22 @@ def _causal_mst_kernel(
 
 def compute_point_81_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Minimum Spanning Tree (MST) Correlation Network Pruning.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_81", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data containing the active multi-asset tracking arrays.
-    W_t : int/float/array
-        Dynamic rolling covariance historical matrix window size.
-    epsilon_t : float/array
-        Distance transformation stabilizer floor.
-    feature_cols : List[str]
-        List of specific assets mapped natively into the structural graph space.
-    symbol : str
-        Optional string identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Returns the undirected topological adjacency matrix (p x p) strictly mapped 
-        using feature_cols bounding index and columns natively.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
@@ -186,45 +176,68 @@ def compute_point_81_override(
         
     n = len(df)
     
-    # Calculate stationary percent difference metrics across target multi-asset blocks
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
-    # Target Evaluation Driver Normalization targeting End-of-Array sequence bounds
-    if isinstance(W_t, (pd.Series, np.ndarray)):
-        lookback = int(W_t[-1])
-    else:
-        lookback = int(W_t)
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-6), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, (pd.Series, np.ndarray)):
-        eps_val = float(epsilon_t[-1])
-    else:
-        eps_val = float(epsilon_t)
+        lookback = int(w_arr[-1])
+        eps_val = float(eps_arr[-1])
         
-    # Execute Localized MST Graph Kernel
-    mst_adjacency_matrix = _causal_mst_kernel(
-        X_arr=X_arr,
-        lookback=lookback,
-        epsilon_t=eps_val
-    )
-    
-    # Transport boundary configuration enforcing strict P x P mapping structural array
-    result_df = pd.DataFrame(
-        mst_adjacency_matrix, 
-        index=feature_cols, 
-        columns=feature_cols
-    )
-    
-    logger.info(f"[POINT_81] Completed Graph Topology Pruning (MST) for {symbol}")
-    
-    return result_df
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        mst_adjacency_matrix = _causal_mst_kernel(
+            X_arr=X_arr,
+            lookback=lookback,
+            epsilon_t=eps_val
+        )
+        
+        result_df = pd.DataFrame(mst_adjacency_matrix, index=feature_cols, columns=feature_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"MST_{len(feature_cols)}_assets",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="81",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=feature_cols, columns=feature_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_81] Override failed: {e}")
+        fallback_res = pd.DataFrame(0.0, index=feature_cols, columns=feature_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="81",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 81 V5 MST Graph Sub-Space Network Smoke Test ===")
     
     np.random.seed(81)
-    n = 500
+    n = kwargs.get('n', cfg.get('n', 500))
     
     # Generate multi-asset network vectors
     asset_A = np.random.normal(0, 0.01, n)

@@ -1,0 +1,161 @@
+"""
+Point 28: Homogeneous Volume Profile Lifespans - Hurst-Adaptive Profile Lifespans
+(Vectorized Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_28")
+
+
+
+
+
+def compute_hurst_adaptive_lifespan(
+    close: Union[pd.Series, np.ndarray],
+    W_anchor: int = None,
+    N_min: int = None,
+    N_max: int = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes dynamic, non-linear integer limits extracting localized Hurst profile sequences natively.
+    """
+    is_series = isinstance(close, pd.Series)
+    index = close.index if is_series else None
+    
+    C = np.asarray(close, dtype=float)
+    N = len(C)
+    
+    if N == 0:
+        return pd.Series(dtype=int, index=index, name="adaptive_profile_lifespan")
+        
+    C_safe = np.maximum(C, eps)
+    
+    log_ret = np.zeros(N)
+    log_ret[1:] = np.log(C_safe[1:] / C_safe[:-1])
+    
+    safe_mean = np.mean(log_ret) if N > 0 else 0.0
+    pad_r = np.pad(log_ret, (W_anchor - 1, 0), mode='constant', constant_values=safe_mean)
+    windows = np.lib.stride_tricks.sliding_window_view(pad_r, window_shape=W_anchor)
+    
+    m = np.mean(windows, axis=1, keepdims=True)
+    Y = windows - m
+    Z = np.cumsum(Y, axis=1)
+    
+    R = np.max(Z, axis=1) - np.min(Z, axis=1)
+    S = np.std(windows, axis=1, ddof=1)
+    
+    S_safe = np.maximum(S, eps)
+    RS = R / S_safe
+    
+    H_raw = np.log(np.maximum(RS, eps)) / np.log(W_anchor)
+    
+    H_raw = np.nan_to_num(H_raw, nan=0.5, posinf=1.0, neginf=0.0)
+    H_raw = np.clip(H_raw, 0.0, 1.0)
+    
+    H_t = np.empty_like(H_raw)
+    H_t[0] = 0.5 
+    H_t[1:] = H_raw[:-1]
+    
+    N_adaptive_raw = N_min + (N_max - N_min) * (1.0 - H_t)
+    N_adaptive_t = np.round(N_adaptive_raw).astype(int)
+    N_adaptive_t = np.clip(N_adaptive_t, N_min, N_max)
+    
+    return pd.Series(N_adaptive_t, index=index, name="adaptive_profile_lifespan")
+
+
+def compute_point_28_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    V5 Hurst-Adaptive Profile Lifespans
+    Strictly returns a Series.
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_28", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_28] df must be a valid DataFrame for {symbol}")
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    # TODO(V5-Core): Plumb W_t dynamic arrays directly into hurst adaptive lifespans
+    w_anchor = int(kwargs.get("W_anchor", cfg.get("W_anchor", w_arr[-1] if len(w_arr) > 0 else 100)))
+    n_min_val = int(kwargs.get("N_min", cfg.get("N_min", 10)))
+    n_max_val = int(kwargs.get("N_max", cfg.get("N_max", 100)))
+    eps = float(cfg.get("epsilon", eps_arr[-1] if len(eps_arr) > 0 else 1e-8))
+
+    try:
+        if "close" not in df.columns:
+            raise ValueError(f"Missing required 'close' column for Point 28")
+            
+        result = compute_hurst_adaptive_lifespan(
+            close=df[kwargs.get('close_col', cfg.get('close_col', 'close'))],
+            W_anchor=w_anchor,
+            N_min=n_min_val,
+            N_max=n_max_val,
+            eps=eps
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="28",
+                raw_value=pd.Series((n_min_val + n_max_val) / 2, index=df.index),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="adaptive_profile_lifespan")
+            
+        return result
+    except Exception as e:
+        _logger.error(f"[POINT_28] Hurst-Adaptive Profile Extrapolation failed for {symbol}: {e}")
+        median_N = int((n_min_val + n_max_val) / 2)
+        fallback_res = pd.Series(median_N, index=df.index, name="adaptive_profile_lifespan")
+        if engine is not None:
+            engine.apply_override(
+                point_id="28",
+                raw_value=pd.Series(median_N, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

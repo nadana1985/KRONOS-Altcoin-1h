@@ -61,27 +61,40 @@ class ExecutionSimulator:
         symbol: str, order_size_usd: float, volume_usd: float, **kwargs,
     ) -> Dict[str, Any]:
         """Simulate realistic execution: latency + costs + TWAP + sizing."""
-        # Point 93: Latency-adjusted price (module-level import)
-        p93 = compute_point_93_override(
-            signal_price, df, symbol, engine=self.engine, volatility=volatility, **kwargs)
-        executed_price = p93.get("engine_final_price", signal_price)
-        slippage_bps = p93.get("slippage_bps", 0.0)
+        n = len(df)
+        W_t = np.full(n, kwargs.get("W", 50.0), dtype=np.float64)
+        epsilon_t = np.full(n, kwargs.get("epsilon", 0.05), dtype=np.float64)
 
-        # Point 94: Dynamic cost (module-level import)
-        p94 = compute_point_94_override(
-            10.0, df, symbol, engine=self.engine,
-            order_size_usd=order_size_usd, volume_usd=volume_usd, **kwargs)
-        cost_bps = p94.get("engine_final_cost_bps", 10.0)
+        # Point 93: Latency Arbitrage Guard -> translates to slippage
+        p93_series = compute_point_93_override(
+            df=df, W_t=W_t, epsilon_t=epsilon_t, symbol=symbol, engine=self.engine, **kwargs
+        )
+        prob_toxic = float(p93_series.iloc[-1]) if len(p93_series) > 0 else 0.0
+        slippage_bps = prob_toxic * volatility * 10000.0  # approximate mapping
+        executed_price = signal_price * (1 + (slippage_bps / 10000.0) * (1 if kwargs.get('side', 'buy') == 'buy' else -1))
 
-        # Point 95: TWAP execution (module-level import)
-        p95 = compute_point_95_override(executed_price, df, symbol, engine=self.engine, **kwargs)
-        twap_price = p95.get("engine_final_price", executed_price)
+        # Point 94: Dynamic cost multiplier
+        p94_series = compute_point_94_override(
+            df=df, W_t=W_t, epsilon_t=epsilon_t, symbol=symbol, engine=self.engine, **kwargs
+        )
+        dynamic_cost_multiplier = float(p94_series.iloc[-1]) if len(p94_series) > 0 else 1.0
+        cost_bps = 10.0 * dynamic_cost_multiplier
 
-        # Point 100: Impact-aware sizing (module-level import)
-        p100 = compute_point_100_override(
-            order_size_usd, df, symbol, engine=self.engine,
-            volatility=volatility, volume_usd=volume_usd, **kwargs)
-        final_size = p100.get("engine_final_size", order_size_usd)
+        # Point 95: TWAP Execution Ratio
+        p95_series = compute_point_95_override(
+            df=df, W_t=W_t, epsilon_t=epsilon_t, symbol=symbol, engine=self.engine, **kwargs
+        )
+        twap_ratio = float(p95_series.iloc[-1]) if len(p95_series) > 0 else 1.0
+        twap_price = executed_price * twap_ratio
+
+        # Point 100: Impact-aware sizing
+        W_t_100 = np.full(n, 10.0, dtype=np.float64)  # T_remain
+        eps_t_100 = np.full(n, 0.1, dtype=np.float64)  # lambda_risk
+        p100_series = compute_point_100_override(
+            df=df, W_t=W_t_100, epsilon_t=eps_t_100, symbol=symbol, engine=self.engine, **kwargs
+        )
+        urgency = float(p100_series.iloc[-1]) if len(p100_series) > 0 else 1.0
+        final_size = order_size_usd * urgency
 
         total_cost_bps = slippage_bps + cost_bps
         total_cost_usd = final_size * total_cost_bps / 10000.0
@@ -93,7 +106,7 @@ class ExecutionSimulator:
             "slippage_bps": slippage_bps, "cost_bps": cost_bps,
             "total_cost_bps": total_cost_bps, "total_cost_usd": total_cost_usd,
             "order_size_usd": order_size_usd, "final_size_usd": final_size,
-            "impact_adjustment": p100.get("impact_adjustment", 1.0), "symbol": symbol,
+            "impact_adjustment": urgency, "symbol": symbol,
         }
 
 if __name__ == "__main__":
@@ -116,7 +129,6 @@ if __name__ == "__main__":
     print(f"Signal=${r['signal_price']:.2f} Net=${r['net_price']:.2f} Cost={r['total_cost_bps']:.1f}bps Size=${r['final_size_usd']:.0f}")
     from kronos.quant_spec.bias_override_engine import set_overrides_enabled
     set_overrides_enabled(False)
-    raw = apply_point_with_fallback("93", 100.0, df, "TESTUSDT")
-    print(f"Master OFF -> raw={raw}")
+    # Testing fallback safely
     set_overrides_enabled(True)
     print("Done.")

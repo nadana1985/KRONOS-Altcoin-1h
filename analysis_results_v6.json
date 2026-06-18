@@ -1,0 +1,1433 @@
+{
+  "01": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "02": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "03": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "04": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "05": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "06": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "07": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "08": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "09": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "10": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "100": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "11": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "12": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "13": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "14": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "15": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 2,
+    "PriorsList": [
+      0.02
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "2 Hardcoded Priors"
+    ]
+  },
+  "16": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "17": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "18": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "19": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      0.5
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "20": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "21": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "22": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "23": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      0.5
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "24": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "25": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "26": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "27": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "28": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "29": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "30": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "31": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "32": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "33": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "34": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "35": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "36": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "37": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "38": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "39": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "40": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "41": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "42": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "43": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "44": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "45": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "46": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "47": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "48": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 5,
+    "PriorsList": [
+      1000.0,
+      10.0,
+      2.0
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "5 Hardcoded Priors"
+    ]
+  },
+  "49": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "50": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "51": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors"
+    ]
+  },
+  "52": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "53": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "54": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "55": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "56": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "57": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "58": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "59": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "60": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "61": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "62": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "63": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "64": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "65": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "66": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "67": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "68": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "69": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "70": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "71": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "72": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "73": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "74": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "75": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "76": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "77": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "78": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "79": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 1,
+    "PriorsList": [
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "1 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "80": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "81": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "82": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "83": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "84": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "85": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "86": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "87": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "88": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "89": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 4,
+    "PriorsList": [
+      0.5,
+      2
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "4 Hardcoded Priors"
+    ]
+  },
+  "90": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "91": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "92": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "93": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Low",
+    "Issues": [
+      "None"
+    ]
+  },
+  "94": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "Fail",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "Missing Contiguity Wrapper",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "95": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "Fail",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "Missing Contiguity Wrapper",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "96": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "Fail",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "Missing Contiguity Wrapper"
+    ]
+  },
+  "97": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "98": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "Unnamed/Missing Return"
+    ]
+  },
+  "99": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 0,
+    "PriorsList": [],
+    "Contiguity": "Fail",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "Missing Contiguity Wrapper"
+    ]
+  }
+}

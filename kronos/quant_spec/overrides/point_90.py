@@ -17,6 +17,7 @@ from typing import Any, Union, Optional
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_90")
 
@@ -107,78 +108,92 @@ def _cbb_sharpe_kernel(
 
 def compute_point_90_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    strategy_ret_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Monte Carlo Deflated Sharpe Paths (Block Bootstrap).
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_90", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input explicit structural boundary arrays evaluating correctly cleanly.
-    W_t : int/float/array
-        Dynamic trailing parameter identifying the quantity of Monte Carlo (B) paths to synthesize.
-    epsilon_t : float/array
-        Confidence interval targeting evaluation boundary matrices natively (e.g., 0.05 targets 5% Lower Bound and 95% Upper Bound).
-    strategy_ret_col : str
-        Target array measuring specific tracking sequences securely explicitly safely.
-    symbol : str
-        Optional tracking label securely mapping outputs gracefully natively.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Multidimensional output matrices natively mapping exactly explicitly to df.index containing quantiles securely.
-    """
+    strategy_ret_col = kwargs.get("strategy_ret_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or strategy_ret_col not in df.columns:
         return pd.DataFrame()
         
     n = len(df)
     
-    # Process inputs linearly tracking return paths exactly ensuring sequences match cleanly
-    returns = pd.to_numeric(df[strategy_ret_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalizations Tracking Sequences Exactly
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 1000), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 0.05), dtype=np.float64)
+
+    try:
+        returns = pd.to_numeric(df[strategy_ret_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        returns = np.ascontiguousarray(returns, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Tracking Matrix Bounds Natively Mapping Targets Cleanly (Standardizing Lookback to 252 Days)
-    dsr_bounds = _cbb_sharpe_kernel(
-        returns=returns,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr,
-        lookback=252,
-        block_size=20 # 1 trading month sequence size securely evaluating natively cleanly
-    )
-    
-    columns = [f"{strategy_ret_col}_dsr_lower_bound", f"{strategy_ret_col}_dsr_median", f"{strategy_ret_col}_dsr_upper_bound"]
-    result_df = pd.DataFrame(dsr_bounds, index=df.index, columns=columns)
-    
-    logger.info(f"[POINT_90] Completed Monte Carlo Bootstrap Confidence Mapping natively cleanly for {symbol}")
-    
-    return result_df
+        dsr_bounds = _cbb_sharpe_kernel(
+            returns=returns,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr,
+            lookback=cfg.get("lookback", 252),
+            block_size=cfg.get("block_size", 20)
+        )
+        
+        columns = [f"{strategy_ret_col}_dsr_lower_bound", f"{strategy_ret_col}_dsr_median", f"{strategy_ret_col}_dsr_upper_bound"]
+        result_df = pd.DataFrame(dsr_bounds, index=df.index, columns=columns)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": strategy_ret_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="90",
+                raw_value=pd.Series(df[strategy_ret_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=columns)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_90] Override failed: {e}")
+        columns = [f"{strategy_ret_col}_dsr_lower_bound", f"{strategy_ret_col}_dsr_median", f"{strategy_ret_col}_dsr_upper_bound"]
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=columns)
+        if engine is not None:
+            engine.apply_override(
+                point_id="90",
+                raw_value=pd.Series(df[strategy_ret_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 90 V5 Monte Carlo Block Bootstrap Smoke Test ===")
     
     np.random.seed(90)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Synthesize Native Validation Targets
     # Target 1: A genuinely robust quantitative tracking signal yielding continuously independently correctly securely.
@@ -216,8 +231,8 @@ if __name__ == "__main__":
     
     # Evaluate Explicit Structural Bound Mapping isolating specific tracking targets securely
     # Index 552 isolates cleanly mathematically past the exact target parameter bounds
-    true_lower_bound = dsr_true["True_Signal_dsr_lower_bound"].iloc[552]
-    lucky_lower_bound = dsr_lucky["Lucky_Noise_dsr_lower_bound"].iloc[552]
+    true_lower_bound = dsr_true[kwargs.get('True_Signal_dsr_lower_bound_col', cfg.get('True_Signal_dsr_lower_bound_col', 'True_Signal_dsr_lower_bound'))].iloc[552]
+    lucky_lower_bound = dsr_lucky[kwargs.get('Lucky_Noise_dsr_lower_bound_col', cfg.get('Lucky_Noise_dsr_lower_bound_col', 'Lucky_Noise_dsr_lower_bound'))].iloc[552]
     
     print("\n--- Monte Carlo Deflated Sharpe (CBB 5% Lower Statistical Bound) ---")
     print(f"True Continuous Momentum 5% DSR Lower Bound Limit: {true_lower_bound:.4f}")

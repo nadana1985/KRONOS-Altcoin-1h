@@ -27,39 +27,46 @@ def compute_point_36_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    V5 OU Stochastic Bridge - Missing Data Imputation.
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_36", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        return pd.Series(dtype=np.float64, name="structural_break_veto")
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
 
-    if isinstance(fill_raw, pd.DataFrame):
-        df_in = fill_raw
-        raw_val = 0.0
-    else:
-        df_in = df
-        raw_val = fill_raw if fill_raw is not None else 0.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
 
-    theta_val = float(cfg["theta"])
-    sigma_scale_val = float(cfg["sigma_scale"])
-    min_periods_val = int(cfg["min_periods"])
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
 
-    close_series = close if close is not None else (df_in["close"] if df_in is not None and "close" in df_in.columns else pd.Series(dtype=float))
-    gaps = gap_indices if gap_indices is not None else []
+    theta_val = float(cfg.get("theta", eps_arr[-1] if len(eps_arr) > 0 else 0.5))
+    sigma_scale_val = float(cfg.get("sigma_scale", 1.0))
+    min_periods_val = int(cfg.get("min_periods", w_arr[-1] if len(w_arr) > 0 else 10))
+
+    close_series = kwargs.get("close", df[kwargs.get('close_col', cfg.get('close_col', 'close'))] if "close" in df.columns else pd.Series(dtype=float))
+    gaps = kwargs.get("gap_indices", [])
 
     try:
-        if df_in is None and close is None:
-            fallback_res = pd.Series(dtype=float)
-            if engine is not None:
-                return engine.apply_override(point_id="36", raw_value=close_series, override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return fallback_res
-
         if not gaps or len(close_series) < min_periods_val:
             return close_series
             
@@ -71,24 +78,25 @@ def compute_point_36_override(
             min_periods=min_periods_val
         )
         
-        override_val = filled_close
+        override_val = pd.Series(filled_close, index=df.index, name="close")
         if engine is not None:
-            override_val = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="36",
-                raw_value=close_series,
-                override_value=filled_close,
-                df=df_in,
+                raw_value=pd.Series(close_series, index=df.index, name="raw_value"),
+                override_value=override_val,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
+            override_val = pd.Series(engine_res, index=df.index, name="close")
                 
-        if df_in is not None and "close" in df_in.columns:
-            df_in["close"] = override_val
+        if "close" in df.columns:
+            df[kwargs.get('close_col', cfg.get('close_col', 'close'))] = override_val
             
         return override_val
     except Exception as e:
         _logger.error(f"[POINT_36] OU Stochastic Bridge failed for {symbol}: {e}")
         filled_close = close_series.ffill().bfill() if len(close_series) > 0 else close_series
-        if df_in is not None and "close" in df_in.columns:
-            df_in["close"] = filled_close
+        if "close" in df.columns:
+            df[kwargs.get('close_col', cfg.get('close_col', 'close'))] = filled_close
         return filled_close

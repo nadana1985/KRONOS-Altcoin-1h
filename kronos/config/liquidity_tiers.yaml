@@ -161,12 +161,14 @@ overrides:
     yz_k: 0.34
     min_data_density: 50
     fallback_vol: 0.01   # conservative daily-ish vol for 1h bars
+    epsilon_floor: 1e-15
 
   point_47:
     # Rogers-Satchell (drift robust range vol)
     vol_window: 20
     min_data_density: 30
     fallback_vol: 0.01
+    epsilon_floor: 1e-15
 
   point_48:
     # MAD robust vol
@@ -174,6 +176,8 @@ overrides:
     mad_scale: 1.4826
     min_data_density: 30
     fallback_vol: 0.01
+    lambda_fraction: 0.1
+    max_window: 1000.0
 
   point_49:
     # Garman-Klass with overnight
@@ -181,12 +185,15 @@ overrides:
     gk_overnight_weight: 0.5
     min_data_density: 50
     fallback_vol: 0.01
+    epsilon_floor: 1e-15
+    small_epsilon: 1e-12
 
   point_50:
     # Parkinson (high-low range)
     vol_window: 20
     min_data_density: 30
     fallback_vol: 0.01
+    epsilon_floor: 1e-15
 
   point_51:
     # Simple GARCH(1,1) tracker (empirical params)
@@ -196,12 +203,24 @@ overrides:
     garch_window: 50   # for initial var or burn-in
     min_data_density: 60
     fallback_vol: 0.01
+    w_default: 0.05          # default W_t when array missing
+    eps_default: 0.90        # default epsilon_t when array missing
+    alpha_max: 0.3           # alpha clipping bound
+    beta_max: 0.99           # beta clipping bound
+    stationarity_clamp: 0.99 # alpha+beta stationarity bound
+    omega_min: 1e-8          # omega floor for numerical stability
+    min_variance: 0.0001     # initial variance fallback
 
   point_52:
     # Downside semi-vol (negative returns only)
     vol_window: 20
     min_data_density: 30
     fallback_vol: 0.01
+    fallback_window: 20.0      # W_t default when array missing
+    min_window: 5              # minimum window boundary
+    window_scaling_factor: 100.0  # small-window rescaling multiplier
+    window_min_offset: 10      # small-window rescaling offset
+    window_lower: 2            # lower clip for window sizes
 
   point_57:
     # Bid-ask filtered RS (builds on 47)
@@ -209,6 +228,13 @@ overrides:
     spread_proxy: 0.0005   # or can be dynamic later from point 17
     min_data_density: 30
     fallback_vol: 0.01
+    fallback_window: 20.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    spread_default: 0.0005     # default spread proxy when epsilon missing
+    max_spread_ratio: 0.05    # upper clip for spread ratio
 
   point_53:
     # Amihud-Adjusted Realized Volatility
@@ -217,6 +243,13 @@ overrides:
     min_data_density: 50
     fallback_vol: 0.01
     amihud_window: 20
+    fallback_window: 20.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    lambda_max: 100.0          # upper clip for lambda scaling
+    volume_floor: 1e-8
 
   point_54:
     # DCC-GARCH (simplified for practical use with market proxy)
@@ -226,6 +259,12 @@ overrides:
     min_data_density: 100
     fallback_vol: 0.01
     shrinkage: 0.1
+    dcc_alpha_default: 0.05    # default W_t when array missing
+    dcc_beta_default: 0.90     # default epsilon_t when array missing
+    min_variance: 1e-6         # initial variance fallback
+    correlation_clamp_lower: -0.9  # lower correlation bound
+    correlation_clamp_upper: 0.9   # upper correlation bound
+    std_epsilon: 1e-12
 
   point_55:
     # Integrated Variance via High-Frequency Counts (proxy using count)
@@ -233,12 +272,23 @@ overrides:
     intensity_window: 20
     min_data_density: 50
     fallback_vol: 0.01
+    fallback_window: 20.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    count_floor: 1e-8
 
   point_56:
     # Beta-Neutralized Residual Volatility
     beta_window: 50
     min_data_density: 60
     fallback_vol: 0.01
+    fallback_window: 50.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
 
   point_58:
     # DFA Volatility Scaling
@@ -246,6 +296,15 @@ overrides:
     dfa_scale: 1.0
     min_data_density: 100
     fallback_vol: 0.01
+    fallback_window: 50.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    dfa_scale: 3.5             # default DFA scale when epsilon missing
+    scale_min: 0.01            # lower clip for scale
+    scale_max: 20.0            # upper clip for scale
+    log_price_floor: 1e-12
 
   point_59:
     # Hurst-Adaptive Volatility Memory
@@ -253,6 +312,13 @@ overrides:
     base_lambda: 0.1
     min_data_density: 60
     fallback_lambda: 0.1
+    fallback_window: 50.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    min_lambda: 0.01            # lower bound for lambda
+    max_lambda: 0.5             # upper bound for lambda
 
   point_60:
     # Realized Kernel with Jump (proxy using range + bipower)
@@ -260,6 +326,12 @@ overrides:
     min_data_density: 50
     fallback_vol: 0.01
     jump_threshold: 2.0
+    fallback_window: 20.0
+    min_window: 5
+    window_scaling_factor: 100.0
+    window_min_offset: 10
+    window_lower: 2
+    threshold_clip_max: 10.0   # upper clip for jump threshold
 
   # ------------------------------------------------------------------
   # Tail Risk & Robust Statistics Batch (Points 61, 64, 66, 69, 70)
@@ -273,6 +345,8 @@ overrides:
     gpd_beta: 0.01
     min_data_density: 100
     fallback_tail_vol: 0.02
+    default_threshold_quantile: 0.95
+    default_window: 100
 
   point_64:
     # Causal VaR and ES
@@ -320,6 +394,7 @@ overrides:
     wick_window: 20
     min_data_density: 60
     fallback_wick: 0.5
+    fallback_raw_wick: 0.5
 
   point_21:
     # Amihud illiquidity proxy (already partially in prior, here dedicated)
@@ -359,6 +434,8 @@ overrides:
     min_data_density: 100
     fallback_purge_ratio: 0.2
     max_purge_ratio: 0.8
+    min_train_size: 10
+    train_split_divisor: 3
 
   point_79:
     # CPCV Path Calculations
@@ -367,6 +444,7 @@ overrides:
     embargo_window: 5
     min_data_density: 200
     n_paths_fallback: 10
+    n_splits: 5
 
   point_80:
     # Deflated Sharpe Ratio (DSR)
@@ -374,6 +452,7 @@ overrides:
     num_trials: 100
     min_data_density: 100
     fallback_sharpe: 0.5
+    trading_days: 252
 
   point_82:
     # Causally Lagged Cross-Sectional Information Flows
@@ -425,6 +504,8 @@ overrides:
     max_slippage_bps: 50.0     # hard cap on total slippage
     min_data_density: 20
     fallback_slippage_bps: 10.0
+    ns_to_ms_divisor: 1000000.0
+    dummy_ts_step_ms: 10.0
 
   point_94:
     # Spread-Scaled Dynamic Execution Cost Models
@@ -455,6 +536,7 @@ overrides:
     cs_window: 2               # spread estimation window (Corwin-Schultz)
     min_data_density: 20
     fallback_position_pct: 0.02
+    lookback: 20
 
   # ------------------------------------------------------------------
   # Remaining Batch A (Points 03, 05, 06, 07, 10, 12, 13, 15, 16, 18, 20, 23, 24)
@@ -538,12 +620,14 @@ overrides:
     n_bins: 10                 # histogram bins for entropy estimation
     min_data_density: 150
     fallback_entropy: 0.5      # medium entropy
+    fallback_raw_value: 0.5
 
   point_23:
     # Eigenvalue-Driven Covariance Weighting
     pca_window: 50
     min_data_density: 200
     fallback_weight: 0.5       # equal weight fallback
+    fallback_raw_value: 0.5
 
   point_24:
     # Fractionally Differenced OFI
@@ -609,6 +693,7 @@ overrides:
     baseline_density: 1000000.0
     min_data_density: 100
     fallback_genesis: 0
+    fallback_raw_value: 0.5
 
   point_34:
     # VPIN-Synchronized Dynamic Forecast Horizons
@@ -833,6 +918,7 @@ overrides:
     window: 100
     min_data_density: 50
     fallback_cointegrated: false
+    vol_lookback: 20
 
   point_99:
     # Dynamic Risk Parity

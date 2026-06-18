@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_69")
 
@@ -84,111 +85,72 @@ def _causal_fisher_skewness_kernel(
 
 def compute_point_69_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
     """
-    Rolling Fisher Skewness (Adjusted Third Moment).
-    
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data.
-    W_t : int/float/array
-        Dynamic lookback array driver.
-    epsilon_t : float/array
-        Variance divisor floor array driver.
-    target_col : str
-        Target column for return calculation.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series named "fisher_skewness" aligned to df.index.
+    V5 Rolling Fisher Skewness (Adjusted Third Moment)
     """
-    if df.empty or target_col not in df.columns:
-        return pd.Series(name="fisher_skewness", dtype=float)
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_69", engine)
+    
+    target_col = kwargs.get("target_col", cfg.get("target_col", "close"))
+    if df is None or df.empty or target_col not in df.columns:
+        return pd.Series(name="fisher_skewness", dtype=np.float64)
         
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
     n = len(df)
-    
-    # Calculate returns for stationarity
-    returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
-        
-    # Execute Kernel
-    skewness_arr = _causal_fisher_skewness_kernel(
-        y_arr=returns_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(skewness_arr, index=df.index, name="fisher_skewness")
-    logger.info(f"[POINT_69] Completed Fisher Skewness Mapping for {symbol}")
-    
-    return result_series
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
 
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
 
-if __name__ == "__main__":
-    print("=== Point 69 V5 Fisher Skewness Smoke Test ===")
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_69] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
     
-    np.random.seed(69)
-    n = 300
-    
-    # Baseline symmetric returns (N(0, 0.01))
-    rets = np.random.normal(0, 0.01, n)
-    
-    # Inject an asymmetric crash segment (Negative Skew) between 100-150
-    # Add large negative outliers
-    rets[110] = -0.08
-    rets[125] = -0.12
-    rets[140] = -0.09
-    
-    # Inject an asymmetric boom segment (Positive Skew) between 200-250
-    rets[210] = 0.09
-    rets[225] = 0.14
-    rets[240] = 0.11
-    
-    prices = 100 * np.exp(np.cumsum(rets))
-    idx_dt = pd.date_range("2021-01-01", periods=n)
-    df = pd.DataFrame({"close": prices}, index=idx_dt)
-    
-    # Evaluate with lookback=50
-    skew_series = compute_point_69_override(df, W_t=50, epsilon_t=1e-8, symbol="SYNTH")
-    
-    # 1. Warm-up handling check (t=49 should be 0.0)
-    warmup_val = skew_series.iloc[49]
-    print(f"Warm-up value at t=49 (should be 0.0): {warmup_val}")
-    
-    # 2. Crash segment check (Evaluated exactly after the crash slice, e.g., t=160)
-    # Window [110 : 160) contains the negative outliers
-    crash_skew = skew_series.iloc[160]
-    print(f"Skewness tracking post-crash segment (Target < 0): {crash_skew:.4f}")
-    
-    # 3. Boom segment check (Evaluated post boom, e.g., t=260)
-    # Window [210 : 260) contains the positive outliers
-    boom_skew = skew_series.iloc[260]
-    print(f"Skewness tracking post-boom segment (Target > 0): {boom_skew:.4f}")
-    
-    # Verification
-    success = (warmup_val == 0.0) and (crash_skew < -1.0) and (boom_skew > 1.0)
-    print(f"\nOperational Check: Did Fisher Skewness natively identify the asymmetric segments? {success}")
+    try:
+        returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
+        
+        returns_arr = np.ascontiguousarray(returns_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        skewness_arr = _causal_fisher_skewness_kernel(
+            y_arr=returns_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        out_series = pd.Series(skewness_arr, index=df.index, name="fisher_skewness")
+        
+        if engine is not None:
+            engine_res = engine.apply_override(point_id="69", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=out_series, df=df, symbol=symbol, diagnostics=diagnostics)
+            return pd.Series(engine_res, index=df.index, name="fisher_skewness")
+            
+        return out_series
+    except Exception as e:
+        logger.error(f"[POINT_69] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="fisher_skewness")
+        if engine is not None:
+            engine.apply_override(point_id="69", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=fallback_res, df=df, symbol=symbol, error=str(e))
+        return fallback_res

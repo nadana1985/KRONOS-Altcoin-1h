@@ -1,0 +1,138 @@
+"""
+Point 18: Linear Volume Impact Scaling - Logarithmic Volume Z-Score Normalization
+(Vectorized Implementation)
+
+Replaces naive linear volume metrics with a statistically robust, non-stationary 
+normal distribution. Prevents massive capitalization variances across cross-sectional 
+high-beta tokens from distorting standard volume flow algorithms.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_18")
+
+
+
+
+
+def compute_logarithmic_volume_z_score(
+    quote_volume: Union[pd.Series, np.ndarray],
+    W: int = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes rolling Logarithmic Volume Z-Scores perfectly normalized out-of-sample.
+    """
+    is_series = isinstance(quote_volume, pd.Series)
+    index = quote_volume.index if is_series else None
+    
+    Q = np.asarray(quote_volume, dtype=float)
+    N = len(Q)
+    
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="log_volume_z_score")
+        
+    log_Q = np.log(np.maximum(Q, eps))
+    
+    safe_mean = np.mean(log_Q) if N > 0 else 0.0
+    safe_std = np.std(log_Q) if N > 0 else 1.0
+    
+    pad_log_Q = np.pad(log_Q, (W - 1, 0), mode='constant', constant_values=safe_mean)
+    windows = np.lib.stride_tricks.sliding_window_view(pad_log_Q, window_shape=W)
+    
+    mu_raw = np.mean(windows, axis=1)
+    sigma_raw = np.std(windows, axis=1, ddof=1)
+    sigma_raw = np.nan_to_num(sigma_raw, nan=0.0)
+    
+    mu_t = np.empty_like(mu_raw)
+    sigma_t = np.empty_like(sigma_raw)
+    
+    mu_t[0] = safe_mean
+    sigma_t[0] = safe_std
+    
+    mu_t[1:] = mu_raw[:-1]
+    sigma_t[1:] = sigma_raw[:-1]
+    
+    sigma_safe = np.maximum(sigma_t, eps)
+    V_tilde_t = (log_Q - mu_t) / sigma_safe
+    V_tilde_t = np.nan_to_num(V_tilde_t, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return pd.Series(V_tilde_t, index=index, name="log_volume_z_score")
+
+
+def compute_point_18_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_18", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_18] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    vol_col = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    col_to_use = vol_col if vol_col in df.columns else "volume"
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": col_to_use,
+        "config_snapshot": dict(cfg)
+    })
+
+    w_val = int(kwargs.get("W", cfg.get("W", w_arr[-1] if len(w_arr) > 0 else 50)))
+    eps = float(cfg[kwargs.get('epsilon_col', cfg.get('epsilon_col', 'epsilon'))])
+
+    try:
+        if col_to_use not in df.columns:
+            raise ValueError(f"Required volume column '{col_to_use}' missing.")
+            
+        result = compute_logarithmic_volume_z_score(
+            quote_volume=df[col_to_use],
+            W=w_val,
+            eps=eps
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="18",
+                raw_value=pd.Series(df[col_to_use], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="log_volume_z_score")
+            
+        return pd.Series(result, index=df.index, name="log_volume_z_score")
+    except Exception as e:
+        _logger.error(f"[POINT_18] Logarithmic Volume Normalization failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="log_volume_z_score")
+        if engine is not None:
+            engine.apply_override(
+                point_id="18",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,50 +21,87 @@ _logger = logging.getLogger("kronos.bias_override.point_27")
 
 
 
-def compute_power_law_slicing_exponent(
-    volume: Union[pd.Series, np.ndarray],
-    trade_count: Union[pd.Series, np.ndarray],
-    W: int = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _compute_point_27_kernel(
+    V: np.ndarray,
+    Count: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+) -> np.ndarray:
     """
-    Computes continuous Pareto tail parameters modeling real-time institutional execution natively.
+    JIT Kernel: Hill Estimator Power-Law Slicing Exponent per bar.
+
+    S_bar[t] = V[t] / max(Count[t], eps)   -- avg trade size
+
+    For each bar t (causal window [t-W:t-1], shift-1):
+      S_min   = min(S_bar[start:t])
+      sum_log = sum(log(S_bar[k] / S_min) for k in [start:t])
+      alpha[t] = count / max(sum_log, eps)  -- Hill estimator
+
+    Equivalent to: original shift(1) of rolling Hill estimator.
+    Bar 0 fallback: global alpha (mean over all bars after warm-up).
     """
-    is_series = isinstance(volume, pd.Series)
-    index = volume.index if is_series else None
-    
-    V_t = np.asarray(volume, dtype=float)
-    Count_t = np.asarray(trade_count, dtype=float)
-    
-    N = len(V_t)
-    
-    if N == 0:
-        return pd.Series(dtype=float, index=index, name="power_law_exponent")
-        
-    Count_safe = np.maximum(Count_t, eps)
-    S_bar = V_t / Count_safe
-    S_bar_safe = np.maximum(S_bar, eps)
-    
-    safe_mean = np.mean(S_bar_safe) if N > 0 else 1.0
-    pad_S = np.pad(S_bar_safe, (W - 1, 0), mode='constant', constant_values=safe_mean)
-    windows = np.lib.stride_tricks.sliding_window_view(pad_S, window_shape=W)
-    
-    S_min_raw = np.min(windows, axis=1, keepdims=True)
-    S_min_safe = np.maximum(S_min_raw, eps)
-    
-    log_ratio_windows = np.log(windows / S_min_safe)
-    sum_log_raw = np.sum(log_ratio_windows, axis=1)
-    
-    sum_log_safe = np.maximum(sum_log_raw, eps)
-    alpha_raw = W / sum_log_safe
-    
-    alpha_t = np.empty_like(alpha_raw)
-    alpha_t[0] = np.mean(alpha_raw) if N > 0 else 1.0
-    alpha_t[1:] = alpha_raw[:-1]
-    
-    alpha_t = np.nan_to_num(alpha_t, nan=1.0, posinf=1e6, neginf=1.0)
-    
-    return pd.Series(alpha_t, index=index, name="power_law_exponent")
+    n = len(V)
+    out = np.ones(n, dtype=np.float64)  # default = 1.0 (neutral Pareto)
+
+    # Pre-compute S_bar
+    S_bar = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        eps = epsilon_t[i]
+        cnt = Count[i] if Count[i] > eps else eps
+        sb  = V[i] / cnt
+        S_bar[i] = sb if sb > eps else eps
+
+    # Global alpha for warmup (mean of all per-bar estimates)
+    # We compute it via the full-series Hill on a W=n window
+    g_s_min = S_bar[0]
+    for i in range(1, n):
+        if S_bar[i] < g_s_min:
+            g_s_min = S_bar[i]
+    g_sum_log = 0.0
+    eps0 = epsilon_t[0]
+    for i in range(n):
+        ratio = S_bar[i] / g_s_min if g_s_min > eps0 else 1.0
+        if ratio > 1.0:
+            g_sum_log += np.log(ratio)
+    g_alpha = n / g_sum_log if g_sum_log > eps0 else 1.0
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 2:
+            w = 2
+        start = max(0, t - w)
+        count = t - start  # [start, t-1] strictly causal
+
+        if count < 2:
+            out[t] = g_alpha
+            continue
+
+        # Find S_min in window
+        s_min = S_bar[start]
+        for i in range(start + 1, t):
+            if S_bar[i] < s_min:
+                s_min = S_bar[i]
+        if s_min < eps:
+            s_min = eps
+
+        # sum(log(S_bar / S_min))
+        sum_log = 0.0
+        for i in range(start, t):
+            ratio = S_bar[i] / s_min
+            if ratio > 1.0:
+                sum_log += np.log(ratio)
+        if sum_log < eps:
+            sum_log = eps
+
+        alpha = count / sum_log
+        # NaN/Inf guard: clamp to [1, 1e6]
+        if alpha != alpha or alpha > 1e6 or alpha < 1.0:
+            alpha = g_alpha
+        out[t] = alpha
+
+    return out
 
 
 def compute_point_27_override(
@@ -73,75 +111,67 @@ def compute_point_27_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_27", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 1.0
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 1.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_27] df must be a valid DataFrame for {symbol}")
 
-    vol_name = volume_col if volume_col is not None else cfg["volume_col"]
-    tc_name = trade_count_col if trade_count_col is not None else cfg["trade_count_col"]
-    w_val = W if W is not None else int(cfg["W"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    vol_name  = kwargs.get("volume_col",      cfg.get("volume_col",      "volume"))
+    tc_name   = kwargs.get("trade_count_col", cfg.get("trade_count_col", "trade_count"))
+    actual_vol = vol_name if vol_name in df.columns else ("volume" if "volume" in df.columns else None)
+    actual_cnt = tc_name  if tc_name  in df.columns else ("number_of_trades" if "number_of_trades" in df.columns else ("count" if "count" in df.columns else None))
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": actual_vol,
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="27", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        actual_vol = vol_name if vol_name in df_in.columns else ("volume" if "volume" in df_in.columns else None)
-        actual_cnt = tc_name if tc_name in df_in.columns else ("number_of_trades" if "number_of_trades" in df_in.columns else ("count" if "count" in df_in.columns else None))
-        
         if actual_vol is None or actual_cnt is None:
             raise ValueError(f"Missing required columns for Point 27: volume_col={vol_name}, trade_count_col={tc_name}")
-            
-        result = compute_power_law_slicing_exponent(
-            volume=df_in[actual_vol],
-            trade_count=df_in[actual_cnt],
-            W=w_val,
-            eps=eps
-        )
-        
+
+        # Array Extraction & Alignment
+        V_arr   = np.ascontiguousarray(df[actual_vol].values, dtype=np.float64)
+        Cnt_arr = np.ascontiguousarray(df[actual_cnt].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_27_kernel(V_arr, Cnt_arr, w_arr, eps_arr)
+
+        # Index Repackaging
+        result = pd.Series(result_arr, index=df.index, name="power_law_exponent")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="27",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[actual_vol], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="power_law_exponent")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="power_law_exponent")
+
+        return pd.Series(result, index=df.index, name="power_law_exponent")
     except Exception as e:
         _logger.error(f"[POINT_27] Power-Law Slicing Exponent Extraction failed for {symbol}: {e}")
-        fallback_res = pd.Series(1.0, index=df_in.index, name="power_law_exponent") if df_in is not None else np.array([])
+        fallback_res = pd.Series(1.0, index=df.index, name="power_law_exponent")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="27",
-                raw_value=float(raw_val),
-                override_value=1.0,
-                df=df_in,
+                raw_value=pd.Series(1.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

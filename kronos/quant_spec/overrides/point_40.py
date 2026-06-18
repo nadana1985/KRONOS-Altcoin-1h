@@ -25,9 +25,9 @@ def compute_intra_bar_density(volume: pd.Series, time_elapsed_pct: pd.Series, cf
     Exposes Causal Intra-Bar Volume Density Weighting (Point 40).
     """
     n = min(len(volume), len(time_elapsed_pct))
-    min_density = kwargs["min_data_density"]
-    fallback_weight = kwargs["fallback_weight"]
-    window = kwargs["window"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_weight = cfg.get("fallback_weight", 0.5)
+    window = cfg.get("window", 20)
 
     if n < min_density:
         return {"density_weight": fallback_weight, "quality_proxy": 0.5}
@@ -40,6 +40,7 @@ def compute_intra_bar_density(volume: pd.Series, time_elapsed_pct: pd.Series, cf
         )
         return {"density_weight": float(val), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_40] Override failed: {e}")
         _logger.debug(f"Intra-Bar Volume Density calculation failed: {e}")
         return {"density_weight": fallback_weight, "quality_proxy": 0.5}
 
@@ -51,71 +52,68 @@ def compute_point_40_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_40", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_40] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_weight"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_weight"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "volume",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is not None:
-            vol_col = "volume"
-            # time_elapsed_pct might be a derived column or passed via df_in
-            time_col = "time_elapsed_pct"
-            if vol_col not in df_in.columns:
-                raise ValueError(f"Missing required column '{vol_col}' for Point 40.")
-            vol_series = df_in[vol_col]
-            # If time_elapsed_pct is not in df, construct a simple linear progression
-            if time_col in df_in.columns:
-                time_series = df_in[time_col]
-            else:
-                time_series = pd.Series(np.linspace(0.0, 1.0, len(df_in)), index=df_in.index)
+        vol_col = "volume"
+        time_col = "time_elapsed_pct"
+        if vol_col not in df.columns:
+            raise ValueError(f"Missing required column '{vol_col}' for Point 40.")
+        
+        vol_series = df[vol_col]
+        if time_col in df.columns:
+            time_series = df[time_col]
         else:
-            if volume is None:
-                raise ValueError("No volume data provided for Point 40.")
-            vol_series = volume
-            if time_elapsed_pct is None:
-                time_series = pd.Series(np.linspace(0.0, 1.0, len(volume)), index=volume.index)
-            else:
-                time_series = time_elapsed_pct
+            time_series = pd.Series(np.linspace(0.0, 1.0, len(df)), index=df.index, name="time_density_veto")
 
         res_dict = compute_intra_bar_density(vol_series, time_series, cfg)
-        override_val = float(res_dict["density_weight"])
+        override_val = float(res_dict[kwargs.get('density_weight_col', cfg.get('density_weight_col', 'density_weight'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="intra_bar_density")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="40",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(df[vol_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="intra_bar_density")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_40] Causal Intra-Bar Volume Density calculation failed for {symbol}: {e}")
+        fallback_weight = float(cfg.get("fallback_weight", 0.5))
+        fallback_res = pd.Series(fallback_weight, index=df.index, name="intra_bar_density")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="40",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_weight, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

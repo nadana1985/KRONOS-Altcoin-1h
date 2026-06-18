@@ -25,9 +25,9 @@ def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> d
     Exposes Variance-Stabilized Normalized Range Estimator (Point 42).
     """
     n = min(len(high), len(low))
-    min_density = kwargs["min_data_density"]
-    fallback_norm_range = kwargs["fallback_norm_range"]
-    window = kwargs["window"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_norm_range = cfg.get("fallback_norm_range", 1.0)
+    window = cfg.get("window", 20)
 
     if n < min_density:
         return {"normalized_range": fallback_norm_range, "quality_proxy": 0.5}
@@ -36,6 +36,7 @@ def compute_range_normalization(high: pd.Series, low: pd.Series, cfg: dict) -> d
         nr = utils_compute_variance_stabilized_range(high, low, window)
         return {"normalized_range": float(nr), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_42] Override failed: {e}")
         _logger.debug(f"Variance Stabilized Range calculation failed: {e}")
         return {"normalized_range": fallback_norm_range, "quality_proxy": 0.5}
 
@@ -47,60 +48,63 @@ def compute_point_42_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_42", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_42] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_norm_range"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_norm_range"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "high_low_spread",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is not None:
-            hi = high if high is not None else (df_in["high"] if "high" in df_in.columns else None)
-            lo = low if low is not None else (df_in["low"] if "low" in df_in.columns else None)
-        else:
-            hi = high
-            lo = low
-
-        if hi is None or lo is None:
+        if "high" not in df.columns or "low" not in df.columns:
             raise ValueError("Missing high or low series for Point 42.")
+            
+        hi = df[kwargs.get('high_col', cfg.get('high_col', 'high'))]
+        lo = df[kwargs.get('low_col', cfg.get('low_col', 'low'))]
 
         res_dict = compute_range_normalization(hi, lo, cfg)
-        override_val = float(res_dict["normalized_range"])
+        override_val = float(res_dict[kwargs.get('normalized_range_col', cfg.get('normalized_range_col', 'normalized_range'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="normalized_range")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="42",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(hi, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="normalized_range")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_42] Range Normalization failed for {symbol}: {e}")
+        fallback_norm_range = float(cfg.get("fallback_norm_range", 1.0))
+        fallback_res = pd.Series(fallback_norm_range, index=df.index, name="normalized_range")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="42",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_norm_range, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

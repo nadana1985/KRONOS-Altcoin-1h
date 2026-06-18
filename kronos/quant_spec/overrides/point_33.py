@@ -82,46 +82,41 @@ def compute_point_33_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_33", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.5
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.5
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_33] df must be a valid DataFrame for {symbol}")
 
-    col_name = target_col if target_col is not None else cfg["target_col"]
-    w_val = W if W is not None else int(cfg["W"])
-    theta_val = theta if theta is not None else float(cfg["theta"])
-    eps_scale = float(cfg["eps_scale"])
-    eps_min = float(cfg["eps_min"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    col_name = kwargs.get("target_col", cfg.get("target_col", "close"))
+    col_to_use = col_name if col_name in df.columns else "close"
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": col_to_use,
+        "config_snapshot": dict(cfg)
+    })
+
+    w_val = int(kwargs.get("W", cfg.get("W", w_arr[-1] if len(w_arr) > 0 else 50)))
+    theta_val = float(kwargs.get("theta", cfg.get("theta", 1.0)))
+    eps_scale = float(kwargs.get("eps_scale", cfg.get("eps_scale", 0.1)))
+    eps_min = float(kwargs.get("eps_min", cfg.get("eps_min", 1e-6)))
+    eps = float(kwargs.get("epsilon", cfg.get("epsilon", 1e-8)))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="33", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        col_to_use = col_name if col_name in df_in.columns else "close"
-        if col_to_use not in df_in.columns:
+        if col_to_use not in df.columns:
             raise ValueError(f"Missing required target column '{col_name}' for Point 33.")
             
         result = compute_continuous_logistic_sigmoid_scale(
-            target_series=df_in[col_to_use],
+            target_series=df[col_to_use],
             W=w_val,
             theta=theta_val,
             eps_scale=eps_scale,
@@ -130,29 +125,27 @@ def compute_point_33_override(
         )
         
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="33",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[col_to_use], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="continuous_sigmoid_scale")
-            return final
+            return pd.Series(engine_res, index=df.index, name="continuous_sigmoid_scale")
             
-        return {"override": result, "diagnostics": diagnostics}
+        return pd.Series(result, index=df.index, name="continuous_sigmoid_scale")
     except Exception as e:
         _logger.error(f"[POINT_33] Continuous Logistic Sigmoid calculation failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.5, index=df_in.index, name="continuous_sigmoid_scale") if df_in is not None else np.array([])
+        fallback_res = pd.Series(cfg.get("fallback_raw_value", 0.5), index=df.index, name="continuous_sigmoid_scale")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="33",
-                raw_value=float(raw_val),
-                override_value=0.5,
-                df=df_in,
+                raw_value=pd.Series(cfg.get("fallback_raw_value", 0.5), index=df.index),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

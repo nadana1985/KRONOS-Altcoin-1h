@@ -1,0 +1,145 @@
+"""
+Point 16: Volume-at-Price Fixed Discretization Bias - Gaussian Kernel Density Estimation (KDE)
+(Vectorized Implementation)
+
+Replaces rigid linear volume profile buckets with a mathematically convergent 
+Gaussian Kernel Density Estimation (KDE) Volume Profiling engine. Safely models 
+continuous volume density nodes globally without bin-size scaling distortions.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_16")
+
+
+
+
+
+def compute_gaussian_kde_volume_profile(
+    close: Union[pd.Series, np.ndarray],
+    volume: Union[pd.Series, np.ndarray],
+    P_target: Optional[Union[pd.Series, np.ndarray]] = None,
+    N: int = None,
+    h: float = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes continuous Gaussian KDE volume densities natively via multi-dimensional broadcasting.
+    """
+    is_series = isinstance(close, pd.Series)
+    index = close.index if is_series else None
+    
+    C = np.asarray(close, dtype=float)
+    V = np.asarray(volume, dtype=float)
+    T = len(C)
+    
+    if P_target is None:
+        P = C.copy()
+    else:
+        P = np.asarray(P_target, dtype=float)
+        
+    if T == 0:
+        return pd.Series(dtype=float, index=index, name="kde_volume_density")
+        
+    h_safe = max(h, eps)
+    
+    C_padded = np.pad(C, (N - 1, 0), mode='edge')
+    V_padded = np.pad(V, (N - 1, 0), mode='constant', constant_values=0.0)
+    
+    C_hist = np.lib.stride_tricks.sliding_window_view(C_padded, window_shape=N)
+    V_hist = np.lib.stride_tricks.sliding_window_view(V_padded, window_shape=N)
+    
+    P_expanded = P[:, np.newaxis]
+    z_dist = (P_expanded - C_hist) / h_safe
+    kernel_weights = np.exp(-0.5 * (z_dist ** 2))
+    
+    weighted_volumes = V_hist * kernel_weights
+    kde_density_surface = (1.0 / (N * h_safe)) * np.sum(weighted_volumes, axis=1)
+    kde_density_surface = np.nan_to_num(kde_density_surface, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return pd.Series(kde_density_surface, index=index, name="kde_volume_density")
+
+
+def compute_point_16_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_16", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_16] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    vol_name = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": vol_name,
+        "config_snapshot": dict(cfg)
+    })
+
+    n_val = int(kwargs.get("N_lookback", cfg.get("N_lookback", w_arr[-1] if len(w_arr) > 0 else 50)))
+    h_val = float(kwargs.get("bandwidth_h", cfg.get("bandwidth_h", eps_arr[-1] if len(eps_arr) > 0 else 0.5)))
+    eps = float(cfg[kwargs.get('epsilon_col', cfg.get('epsilon_col', 'epsilon'))])
+
+    # TODO: W_t needs full integration for variable KDE lookbacks. epsilon_t for bandwidth.
+
+    try:
+        req_cols = ["close", vol_name]
+        missing = [c for c in req_cols if c not in df.columns]
+        if missing:
+            raise ValueError(f"Missing required columns for Point 16: {missing}")
+            
+        result = compute_gaussian_kde_volume_profile(
+            close=df[kwargs.get('close_col', cfg.get('close_col', 'close'))],
+            volume=df[vol_name],
+            N=n_val,
+            h=h_val,
+            eps=eps
+        )
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="16",
+                raw_value=pd.Series(df[vol_name], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="kde_volume_density")
+            
+        return pd.Series(result, index=df.index, name="kde_volume_density")
+        
+    except Exception as e:
+        _logger.error(f"[POINT_16] Gaussian KDE Profiling failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="kde_volume_density")
+        if engine is not None:
+            engine.apply_override(
+                point_id="16",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

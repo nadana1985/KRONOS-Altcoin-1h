@@ -493,311 +493,77 @@ def create_engine(
 
 
 if __name__ == "__main__":
-    """
-    Smoke test / demonstration of the full Phase 0 stack working together.
-
-    In real usage the engine is instantiated once (or per-process) and passed
-    or imported into the modules that compute structural features, neural signals,
-    or any other place where a bias override point may eventually be activated.
-    """
     import sys
     import pandas as pd
     import numpy as np
 
-    print("=== BiasOverrideEngine Smoke Test (Phase 0.3) ===")
+    print("=== BiasOverrideEngine Smoke Test (Phase V5) ===")
 
     engine = BiasOverrideEngine()
     print(f"Engine created: {engine}")
     print(f"Registry points loaded: {len(engine.registry)}")
     print(f"Available implemented overrides (any tier): {engine.get_available_overrides()}")
 
-    # Create a small synthetic dataframe that will classify as 'medium' under default config
+    # Create a small synthetic dataframe
     np.random.seed(7)
     n = 80
     df = pd.DataFrame({
         "close": 0.5 + np.cumsum(np.random.randn(n) * 0.01),
+        "open": 0.5 + np.cumsum(np.random.randn(n) * 0.01),
         "high": 0.5 + np.cumsum(np.random.randn(n) * 0.01) + 0.02,
         "low": 0.5 + np.cumsum(np.random.randn(n) * 0.01) - 0.02,
         "volume": np.random.uniform(200_000, 3_000_000, n),
         "quote_volume": np.random.uniform(100_000, 1_500_000, n),
         "count": np.random.randint(300, 6000, n),
+        "slot_15": np.random.uniform(0, 1, n)
     })
-    df["high"] = df[["high", "close"]].max(axis=1)
-    df["low"] = df[["low", "close"]].min(axis=1)
+    df["high"] = df[["high", "close", "open"]].max(axis=1)
+    df["low"] = df[["low", "close", "open"]].min(axis=1)
 
     symbol = "DEMOALTUSDT"
 
-    # Demonstrate get_override_status for a not-yet-implemented point
+    # W_t and epsilon_t mandatory arrays
+    W_t = np.full(n, 20.0, dtype=np.float64)
+    epsilon_t = np.full(n, 0.05, dtype=np.float64)
+
+    # Demonstrate get_override_status
     status_01 = engine.get_override_status("01", symbol=symbol, df=df)
-    print("\nStatus for point 01 (still not_started):")
+    print("\nStatus for point 01:")
     print(f"  recommended_action={status_01['recommended_action']}, reason={status_01['reason']}")
 
-    # Demonstrate apply_override with no override_value supplied (common during development)
-    raw = 0.73
-    result = engine.apply_override(
-        point_id="01",
-        raw_value=raw,
-        df=df,
-        symbol=symbol,
-        # override_value=...   # intentionally omitted
-    )
-    print(f"\napply_override('01', raw={raw}) -> {result} (expected raw because not implemented)")
-
-    # Force a tier and supply an override_value (simulates what a future implemented point would do)
-    new_value = 0.81
-    result_forced = engine.apply_override(
-        point_id="01",
-        raw_value=raw,
-        df=df,
-        symbol=symbol,
-        force_tier="micro",           # force a conservative tier
-        override_value=new_value,
-    )
-    print(f"apply_override('01', force_tier='micro', override_value={new_value}) -> {result_forced}")
-
-    # Show available overrides for a specific tier
-    print("\nImplemented points that declare support for 'low' or 'all':")
-    print(" ", engine.get_available_overrides(liquidity_tier="low"))
-
-    # Batch example
-    batch_items = [
-        {"point_id": "01", "raw_value": 0.65, "df": df, "symbol": symbol, "override_value": 0.79},
-        {"point_id": "02", "raw_value": 12.0, "df": df, "symbol": symbol},
-    ]
-    batch_results = engine.apply_overrides(batch_items)
-    print(f"\nBatch results: {batch_results}")
-
-    # Point 01 specific integration demo (the first real bias override)
+    # Point 01 specific integration demo
     try:
         from kronos.quant_spec.overrides.point_01 import compute_point_01_override
-        neural = {
-            "confidence_min": 0.72,
-            "confidence_clamp": (0.58, 0.91),
-            "strength_mult": 4.2,
-            "strength_add": 0.55,
-            "variation": 0.38,
-            "slot15_entropy_weight": 0.1,
-            "reversal_window": [20, 50],
-        }
-        # Use a plausible current slot_15 (would normally come from compute_slots_sovereign)
-        curr_slot15 = 0.61
         p01_final = compute_point_01_override(
-            current_slot15=curr_slot15,
             df=df,
+            W_t=W_t,
+            epsilon_t=epsilon_t,
             symbol=symbol,
-            neural=neural,
             engine=engine,
-            lookback=120,
         )
-        print(f"\nPoint 01 wrapper (via engine) for current_slot15={curr_slot15} → final={p01_final:.3f}")
-        print("  (While status='not_started' this equals the static raw path — safety verified)")
+        print(f"\nPoint 01 wrapper (via engine) final=\n{p01_final.tail(3)}")
     except Exception as e:
         print(f"(Point 01 wrapper demo skipped: {e})")
 
-    # Point 02 volatility-scaled window demo (natural follow-up to Point 01)
+    # Point 04 demo
     try:
-        from kronos.quant_spec.overrides.point_02 import (
-            get_volatility_scaled_window,
-            get_slot15_history_lookback,
-        )
-        # Demonstrate on the same df for several bases
-        for base_name, base_val in [("slot15_hist (for P01)", 100), ("vpin", 100), ("ofi", 50)]:
-            scaled = get_volatility_scaled_window(base_val, df, symbol, engine=engine)
-            print(f"Point 02 scaled {base_name:20s} base={base_val:3d} → {scaled:3d}")
-        # Direct synergy helper for Point 01
-        p01_lb = get_slot15_history_lookback(df, symbol, engine=engine)
-        print(f"Point 02 recommended slot15 history lookback for Point 01: {p01_lb}")
+        from kronos.quant_spec.overrides.point_04 import compute_point_04_override
+        p04_final = compute_point_04_override(df=df, W_t=W_t, epsilon_t=epsilon_t, symbol=symbol, engine=engine)
+        print(f"\nPoint 04 (Rank Transform) ->\n{p04_final.tail(3)}")
     except Exception as e:
-        print(f"(Point 02 wrapper demo skipped: {e})")
-
-    # Batch 04/08/09/11/14 quick demo (adaptive scaling family)
+        print(f"(Point 04 demo skipped: {e})")
+        
+    # Point 96 Min-Var demo
     try:
-        from kronos.quant_spec.overrides import (
-            compute_point_04_override,
-            compute_point_09_override,
-            compute_point_14_override,
-        )
-        print("\nBatch 04/09/14 demo (via engine):")
-        print("  P04 mult 4.2 →", round(compute_point_04_override(4.2, df, symbol, engine=engine), 3))
-        print("  P09 bw 0.005 →", round(compute_point_09_override(0.005, df, symbol, engine=engine), 5))
-        print("  P14 eps 1e-8 →", f"{compute_point_14_override(1e-8, df, symbol, engine=engine):.2e}")
+        from kronos.quant_spec.overrides.point_96 import compute_point_96_override
+        df["asset_1"] = np.random.randn(n)
+        df["asset_2"] = np.random.randn(n)
+        p96_final = compute_point_96_override(df=df, W_t=W_t, epsilon_t=epsilon_t, symbol=symbol, asset_cols=["asset_1", "asset_2"], engine=engine)
+        print(f"\nPoint 96 (Min-Var Allocation) ->\n{p96_final.tail(3)}")
     except Exception as e:
-        print(f"(Batch 04/08/09/11/14 demo skipped: {e})")
+        print(f"(Point 96 demo skipped: {e})")
 
-    # Volatility Batch 2 (53-56,58-60) quick demo
-    try:
-        from kronos.quant_spec.overrides import (
-            compute_point_53_override, compute_point_55_override,
-            compute_point_58_override, compute_point_60_override,
-        )
-        print("\nVol Batch 2 demo (via engine):")
-        print("  P53 Amihud →", round(compute_point_53_override(0.01, df, symbol, engine=engine), 5))
-        print("  P55 HF-Int →", round(compute_point_55_override(0.01, df, symbol, engine=engine), 5))
-        print("  P60 Kernel+Jump →", round(compute_point_60_override(0.01, df, symbol, engine=engine), 5))
-    except Exception as e:
-        print(f"(Vol Batch 2 demo skipped: {e})")
-
-    # Microstructure batch demo (via engine)
-    try:
-        from kronos.quant_spec.overrides import (
-            compute_point_17_override, compute_point_21_override, compute_point_26_override,
-        )
-        print("\nMicrostructure batch demo (via engine):")
-        print("  P17 spread →", round(compute_point_17_override(0.0015, df, symbol, engine=engine), 5))
-        print("  P21 illiq  →", round(compute_point_21_override(0.8, df, symbol, engine=engine), 4))
-        print("  P26 prox   →", round(compute_point_26_override(0.35, df, symbol, distance=0.8, engine=engine), 5))
-    except Exception as e:
-        print(f"(Microstructure batch demo skipped: {e})")
-
-    # ============ Validation, Purging & Causality Batch (Points 35,79,80,82,90) ============
-    print("\n" + "-" * 50)
-    print("Validation/Purging/Causality Batch (35,79,80,82,90)")
-    print("-" * 50)
-
-    # Point 35: Purging & Embargo
-    try:
-        from kronos.quant_spec.overrides import compute_point_35_override
-        from kronos.quant_spec.overrides.utils import get_purged_embargo_indices
-        n_train = 100
-        times = pd.date_range("2020-01-01", periods=n, freq="h")
-        purged = compute_point_35_override(
-            n_train, times, horizon=10, df=df, symbol=symbol, engine=engine
-        )
-        print(f"  P35 purging: raw_train={n_train} -> final={purged} (less due to embargo)")
-
-        # Show get_purged_embargo_indices usage
-        train_idx = pd.Index(np.arange(80))
-        purged_idx = get_purged_embargo_indices(train_idx, 80, 100, 10, 5)
-        print(f"  P35 detail: {len(purged_idx)}/{len(train_idx)} train indices purged")
-    except Exception as e:
-        print(f"(P35 demo skipped: {e})")
-
-    # Point 79: CPCV Paths
-    try:
-        from kronos.quant_spec.overrides import compute_point_79_override
-        from kronos.quant_spec.overrides.utils import generate_cpcv_paths
-        cpcv_n = compute_point_79_override(5, 6, 2, df, symbol, engine=engine)
-        paths = generate_cpcv_paths(6, 2)
-        print(f"  P79 CPCV: naive=5, cpcv={cpcv_n} (max {len(paths)} combinations)")
-    except Exception as e:
-        print(f"(P79 demo skipped: {e})")
-
-    # Point 80: DSR
-    try:
-        from kronos.quant_spec.overrides import compute_point_80_override
-        dsr = compute_point_80_override(1.8, 100, 200, df, symbol, engine=engine)
-        print(f"  P80 DSR: raw_sharpe=1.8 -> dsr={dsr:.4f}")
-    except Exception as e:
-        print(f"(P80 demo skipped: {e})")
-
-    # Point 82: Causally Lagged Global Priors
-    try:
-        from kronos.quant_spec.overrides import compute_point_82_override
-        local = pd.Series(np.random.randn(n), name="local")
-        xsec = pd.DataFrame({"mkt1": np.random.randn(n), "mkt2": np.random.randn(n)})
-        lagged = compute_point_82_override(local, local, xsec, df, symbol, engine=engine)
-        print(f"  P82 causality: local+{xsec.shape[1]} global features lagged -> shape={lagged.shape}")
-    except Exception as e:
-        print(f"(P82 demo skipped: {e})")
-
-    # Point 90: Monte Carlo DSR
-    try:
-        from kronos.quant_spec.overrides import compute_point_90_override
-        rets = pd.Series(np.random.randn(n) * 0.001)
-        mc = compute_point_90_override(0.8, rets, df, symbol, engine=engine)
-        print(f"  P90 MC-DSR: raw_sharpe=0.8 -> mc_dsr_mean={mc.get('dsr_mean', 0):.4f}, "
-              f"prob_pos={mc.get('prob_positive', 0):.3f}")
-    except Exception as e:
-        print(f"(P90 demo skipped: {e})")
-
-    # ============ Operational & Execution Batch (Points 91,92,93,94,95,100) ============
-    print("\n" + "-" * 50)
-    print("Operational & Execution Batch (91,92,93,94,95,100)")
-    print("-" * 50)
-
-    # Point 91: OS-Agnostic Path Resolution
-    try:
-        from kronos.quant_spec.overrides import compute_point_91_override
-        p91 = compute_point_91_override("f:/kronos_v1_alt", df, symbol, engine=engine)
-        print(f"  P91 path: f:/kronos_v1_alt -> {p91}")
-    except Exception as e:
-        print(f"(P91 demo skipped: {e})")
-
-    # Point 92: Dynamic Compute Allocation
-    try:
-        from kronos.quant_spec.overrides import compute_point_92_override
-        from kronos.quant_spec.overrides.utils import compute_system_memory_available_gb
-        p92 = compute_point_92_override(8192, df, symbol, engine=engine)
-        mem_gb = compute_system_memory_available_gb()
-        print(f"  P92 shard: 8192 -> {p92} (mem_avail={mem_gb:.1f}GB)")
-    except Exception as e:
-        print(f"(P92 demo skipped: {e})")
-
-    # Point 93: Latency Slippage
-    try:
-        from kronos.quant_spec.overrides import compute_point_93_override
-        p93 = compute_point_93_override(100.0, df, symbol, engine=engine)
-        print(f"  P93 slippage: signal=100.0 -> executed={p93['engine_final_price']:.4f} "
-              f"({p93['slippage_bps']:.1f}bps)")
-    except Exception as e:
-        print(f"(P93 demo skipped: {e})")
-
-    # Point 94: Dynamic Execution Cost
-    try:
-        from kronos.quant_spec.overrides import compute_point_94_override
-        p94 = compute_point_94_override(10.0, df, symbol, order_size_usd=10000, volume_usd=1e6, engine=engine)
-        print(f"  P94 cost: static=10bps -> dynamic={p94['engine_final_cost_bps']:.1f}bps "
-              f"(fee={p94['base_fee_bps']:.1f} + spread={p94['spread_cost_bps']:.1f} + impact={p94['impact_bps']:.1f})")
-    except Exception as e:
-        print(f"(P94 demo skipped: {e})")
-
-    # Point 95: TWAP Execution
-    try:
-        from kronos.quant_spec.overrides import compute_point_95_override
-        p95 = compute_point_95_override(float(df["close"].iloc[-1]), df, symbol, engine=engine)
-        print(f"  P95 TWAP: close={float(df['close'].iloc[-1]):.4f} -> twap={p95['engine_final_price']:.4f} "
-              f"(vs_close={p95.get('vs_close', 0):.4f})")
-    except Exception as e:
-        print(f"(P95 demo skipped: {e})")
-
-    # Point 100: Impact-Aware Position Sizing
-    try:
-        from kronos.quant_spec.overrides import compute_point_100_override
-        p100 = compute_point_100_override(5000.0, df, symbol, volume_usd=1e6, engine=engine)
-        print(f"  P100 sizing: naive=$5000 -> adaptive=${p100['engine_final_size']:.0f} "
-              f"(impact_adj={p100['impact_adjustment']:.3f})")
-    except Exception as e:
-        print(f"(P100 demo skipped: {e})")
-
-    # ============ Remaining Batch A (Points 03, 05, 06, 07, 10, 12, 13, 15, 16, 18, 20, 23, 24) ==========
-    print("\n" + "-" * 50)
-    print("Remaining Batch A (03,05,06,07,10,12,13,15,16,18,20,23,24)")
-    print("-" * 50)
-
-    # Point 03: SVD Bottleneck Compression
-    try:
-        from kronos.quant_spec.overrides import compute_point_03_override
-        raw_vec = np.full(8, 0.72)
-        p03 = compute_point_03_override(raw_vec, df, symbol, engine=engine)
-        print(f"  P03 SVD: n_comp={p03['n_components']} var_explained={p03['variance_explained']:.3f}")
-    except Exception as e:
-        print(f"(P03 demo skipped: {e})")
-
-    # Point 05: Volume-Density Window
-    try:
-        from kronos.quant_spec.overrides import compute_point_05_override
-        p05 = compute_point_05_override(24, df, symbol, engine=engine)
-        print(f"  P05 VolWindow: 24 -> {p05}")
-    except Exception as e:
-        print(f"(P05 demo skipped: {e})")
-
-    # Point 06: Continuous Amihud Decay
-    try:
-        from kronos.quant_spec.overrides import compute_point_06_override
-        p06 = compute_point_06_override(0.5, df, symbol, engine=engine)
-        print(f"  P06 Decay: weight={p06:.4f}")
-    except Exception as e:
-        print(f"(P06 demo skipped: {e})")
+    print("\nDone.")
 
     # Point 07: Parsimonious Polynomial
     try:

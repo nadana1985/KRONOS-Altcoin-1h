@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_86")
 
@@ -112,6 +113,8 @@ def _mrmr_kernel(
             x_j = np.zeros(lookback, dtype=np.float64)
             for i in range(lookback):
                 x_j[i] = slice_x[i, j]
+            x_j = np.ascontiguousarray(x_j, dtype=np.float64)
+            slice_y = np.ascontiguousarray(slice_y, dtype=np.float64)
             rel[j] = _calc_mi(x_j, slice_y, lookback)
             
         # Iteration 2: Greedy Selection Tracking Metrics
@@ -152,6 +155,8 @@ def _mrmr_kernel(
                             for i in range(lookback):
                                 x_s[i] = slice_x[i, s_idx]
                             
+                            x_j = np.ascontiguousarray(x_j, dtype=np.float64)
+                            x_s = np.ascontiguousarray(x_s, dtype=np.float64)
                             red_sum += _calc_mi(x_j, x_s, lookback)
                             
                         red = red_sum / float(step)
@@ -172,36 +177,23 @@ def _mrmr_kernel(
 
 def compute_point_86_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Max-Relevance Min-Redundancy (mRMR) Feature Selection Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_86", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data mapping multi-feature structures natively targeting predictions.
-    W_t : int/float/array
-        Dynamic historical block sizing scaling probability mutual information histograms.
-    epsilon_t : float/array
-        Redundancy penalty tracking trade-off limit explicit multiplier.
-    feature_cols : List[str]
-        Assets evaluated across the target dimensionality limits.
-    target_col : str
-        Target mapping structure variable natively scaling objective functions securely.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Rank scores dynamically mapping the selection variables natively tracking explicit sequential constraints matching df.index.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
         return pd.DataFrame()
         
@@ -213,47 +205,72 @@ def compute_point_86_override(
         
     n = len(df)
     
-    # Isolate targets cleanly extracting valid sequences
-    X_arr = pd.to_numeric(df[feature_cols].stack(), errors="coerce").unstack().fillna(0.0).values
-    Y_arr = pd.to_numeric(df[target_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalizations
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 200), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1.0), dtype=np.float64)
+
+    try:
+        X_arr = pd.to_numeric(df[feature_cols].stack(), errors="coerce").unstack().fillna(0.0).values
+        Y_arr = pd.to_numeric(df[target_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        Y_arr = np.ascontiguousarray(Y_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Target
-    mrmr_rank_arr = _mrmr_kernel(
-        X_arr=X_arr,
-        Y_arr=Y_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Sequence mapping targeting output boundary targets
-    rank_cols = [f"{col}_mrmr_score" for col in feature_cols]
-    result_df = pd.DataFrame(mrmr_rank_arr, index=df.index, columns=rank_cols)
-    
-    logger.info(f"[POINT_86] Completed Feature Target Selection mRMR evaluation bounds for {symbol}")
-    
-    return result_df
+        mrmr_rank_arr = _mrmr_kernel(
+            X_arr=X_arr,
+            Y_arr=Y_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        rank_cols = [f"{col}_mrmr_score" for col in feature_cols]
+        result_df = pd.DataFrame(mrmr_rank_arr, index=df.index, columns=rank_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="86",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=rank_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_86] Override failed: {e}")
+        rank_cols = [f"{col}_mrmr_score" for col in feature_cols]
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=rank_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="86",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 86 V5 mRMR Feature Selection Rank Smoke Test ===")
     
     np.random.seed(86)
-    n = 500
+    n = kwargs.get('n', cfg.get('n', 500))
     
     # Target
     target_returns = np.random.normal(0, 0.01, n)
@@ -284,9 +301,9 @@ if __name__ == "__main__":
     )
     
     # Evaluate Terminal Rank Selection Metric explicitly (Highest Score == Selected First / Rank 1)
-    f1_score = rank_results["Feature_HighlyRelevant_mrmr_score"].iloc[-1]
-    f2_score = rank_results["Feature_HighlyRedundant_mrmr_score"].iloc[-1]
-    f3_score = rank_results["Feature_ModerateIndependent_mrmr_score"].iloc[-1]
+    f1_score = rank_results[kwargs.get('Feature_HighlyRelevant_mrmr_score_col', cfg.get('Feature_HighlyRelevant_mrmr_score_col', 'Feature_HighlyRelevant_mrmr_score'))].iloc[-1]
+    f2_score = rank_results[kwargs.get('Feature_HighlyRedundant_mrmr_score_col', cfg.get('Feature_HighlyRedundant_mrmr_score_col', 'Feature_HighlyRedundant_mrmr_score'))].iloc[-1]
+    f3_score = rank_results[kwargs.get('Feature_ModerateIndependent_mrmr_score_col', cfg.get('Feature_ModerateIndependent_mrmr_score_col', 'Feature_ModerateIndependent_mrmr_score'))].iloc[-1]
     
     print("\n--- Terminal Greedy Sequence Bounds Selection Ranking (Highest is First) ---")
     print(f"Feature 1 (Highly Relevant): Score Rank {f1_score:.1f}")

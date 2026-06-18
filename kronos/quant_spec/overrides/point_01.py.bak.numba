@@ -1,0 +1,133 @@
+"""
+KRONOS V1-ALT — Bias Override Point 01
+Dynamic Quantile Veto (Vectorized Implementation)
+
+This module implements the Point 01 bias override. It supports both the vectorized
+lookback veto on slot_15 series, and the legacy scalar-return proxy override pattern.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Dict, Any
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+logger = logging.getLogger("kronos.overrides.point_01")
+
+
+
+
+
+def compute_vectorized_quantile_veto(
+    slot_15: Union[pd.Series, np.ndarray],
+    W: int,
+    vectorized_quantile: float = None,
+) -> Union[pd.Series, np.ndarray]:
+    """
+    Computes a boolean veto mask for slot_15 values based on a rolling empirical quantile.
+    """
+    arr = np.asarray(slot_15, dtype=float)
+    n = len(arr)
+    veto_mask = np.ones(n, dtype=bool)
+    
+    if n > W:
+        windows = np.lib.stride_tricks.sliding_window_view(arr, window_shape=W)
+        quantiles = np.nanquantile(windows, vectorized_quantile, axis=1)
+        T_t = quantiles[:-1]
+        current_obs = arr[W:]
+        veto_condition = (current_obs < T_t)
+        invalid_context = np.isnan(T_t)
+        veto_mask[W:] = veto_condition | invalid_context
+        
+    if isinstance(slot_15, pd.Series):
+        return pd.Series(veto_mask, index=slot_15.index, name="veto_mask")
+    return veto_mask
+
+
+def compute_point_01_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    Unified entry point routing to vectorized series veto.
+    V5 Contract: STRICT Series Return.
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_01", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_01] df must be a valid DataFrame for {symbol}")
+        
+    slot_15_data = kwargs.get("slot_15")
+    if slot_15_data is None and "slot_15" in df.columns:
+        slot_15_data = df[kwargs.get('slot_15_col', cfg.get('slot_15_col', 'slot_15'))]
+        
+    if slot_15_data is None:
+        raise ValueError("Missing 'slot_15' data for Point 01 calculation.")
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+    # TODO(V5-Core): Integrate dynamic W_t array directly into compute_vectorized_quantile_veto.
+    # Currently extracting scalar tail to satisfy legacy kernel bounds.
+    W = int(cfg.get("lookback", w_arr[-1] if len(w_arr) > 0 else 50))
+    vectorized_quantile = float(cfg.get("vectorized_quantile", 0.95))
+    
+    try:
+        result_mask = compute_vectorized_quantile_veto(
+            slot_15_data, 
+            W=W, 
+            vectorized_quantile=vectorized_quantile
+        )
+        result_series = pd.Series(result_mask, index=df.index, name="veto_mask")
+        
+        _W_t_arr = np.asarray(W_t)
+        
+        _eps_arr = np.asarray(epsilon_t)
+        
+        diagnostics = {"status": "applied"}
+        
+        diagnostics.update({
+        
+            "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+            "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+            "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+            "config_snapshot": dict(cfg)
+        
+        })
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="01",
+                raw_value=pd.Series(slot_15_data, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="veto_mask")
+        return result_series
+        
+    except Exception as e:
+        logger.error(f"[POINT_01] Override failed: {e}")
+        fallback_val = pd.Series(0.0, index=df.index, name="veto_mask")
+        if engine is not None:
+            engine.apply_override(
+                point_id="01",
+                raw_value=pd.Series(slot_15_data, index=df.index, name="raw_value"),
+                override_value=fallback_val,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_val

@@ -1,0 +1,170 @@
+"""
+Point 15: Symmetric Path-Risk Target Boundaries - Skewness-Weighted Asymmetric Barriers
+(Vectorized & Scalar Hardened Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Tuple, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_15")
+
+
+
+
+
+def compute_skewness_weighted_asymmetric_barriers(
+    close: Union[pd.Series, np.ndarray],
+    W: int = None,
+    phi: float = None,
+    min_scale: float = None,
+    eps: float = None
+) -> Tuple[pd.Series, pd.Series]:
+    """
+    Computes rolling dynamic Skewness-Weighted Asymmetric Barriers for Risk Management.
+    """
+    is_series = isinstance(close, pd.Series)
+    index = close.index if is_series else None
+    
+    C = np.asarray(close, dtype=float)
+    N = len(C)
+    
+    if N == 0:
+        empty = pd.Series(dtype=float, index=index, name="override_value")
+        return empty, empty
+        
+    log_ret = np.zeros(N, dtype=float)
+    C_prev = np.maximum(C[:-1], eps)
+    C_curr = np.maximum(C[1:], eps)
+    log_ret[1:] = np.log(C_curr / C_prev)
+    
+    log_ret_s = pd.Series(log_ret)
+    
+    sigma_t = log_ret_s.rolling(window=W, min_periods=max(2, W//2)).std(ddof=1).shift(1)
+    gamma_skew_t = log_ret_s.rolling(window=W, min_periods=max(2, W//2)).skew().shift(1)
+    
+    sigma_t = sigma_t.fillna(sigma_t.mean() if len(sigma_t.dropna()) > 0 else 0.0).to_numpy()
+    gamma_skew_t = gamma_skew_t.fillna(0.0).to_numpy()
+    
+    raw_barrier_upper = phi * sigma_t * (1.0 + gamma_skew_t)
+    raw_barrier_lower = -phi * sigma_t * (1.0 - gamma_skew_t)
+    
+    Barrier_upper = np.maximum(raw_barrier_upper, phi * sigma_t * min_scale)
+    Barrier_lower = np.minimum(raw_barrier_lower, -phi * sigma_t * min_scale)
+    
+    Barrier_upper = np.nan_to_num(Barrier_upper, nan=0.0, posinf=0.0, neginf=0.0)
+    Barrier_lower = np.nan_to_num(Barrier_lower, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    s_upper = pd.Series(Barrier_upper, index=index, name="barrier_upper")
+    s_lower = pd.Series(Barrier_lower, index=index, name="barrier_lower")
+    
+    return s_upper, s_lower
+
+
+def compute_point_15_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.DataFrame:
+    """
+    V5 Skewness-Weighted Asymmetric Barriers
+    Strictly returns a DataFrame with 'barrier_upper' and 'barrier_lower'.
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_15", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame) or "close" not in df.columns:
+        return pd.DataFrame(index=df.index if df is not None else None)
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    # TODO(V5-Core): Make asymmetric barriers accept W_t arrays directly
+    w_val = int(cfg.get("W", int(w_arr[-1]) if len(w_arr) > 0 else 50))
+    phi_val = float(cfg.get("phi", 2.0))
+    min_scale_val = float(cfg.get("min_scale", 0.1))
+    eps = float(cfg.get("epsilon", eps_arr[-1] if len(eps_arr) > 0 else 1e-8))
+
+    try:
+        upper, lower = compute_skewness_weighted_asymmetric_barriers(
+            close=df[kwargs.get('close_col', cfg.get('close_col', 'close'))],
+            W=w_val,
+            phi=phi_val,
+            min_scale=min_scale_val,
+            eps=eps
+        )
+        
+        result_df = pd.DataFrame({
+            "barrier_upper": upper,
+            "barrier_lower": lower
+        }, index=df.index)
+        
+        if engine is not None:
+            engine_res_u = engine.apply_override(
+                point_id="15_u",
+                raw_value=pd.Series(0.02, index=df.index, name="override_value"),
+                override_value=upper,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            engine_res_l = engine.apply_override(
+                point_id="15_l",
+                raw_value=pd.Series(-0.02, index=df.index, name="override_value"),
+                override_value=lower,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame({
+                "barrier_upper": pd.Series(engine_res_u, index=df.index, name="override_value"),
+                "barrier_lower": pd.Series(engine_res_l, index=df.index, name="override_value")
+            })
+            
+        return result_df
+        
+    except Exception as e:
+        _logger.error(f"[POINT_15] Asymmetric Barrier calculation failed for {symbol}: {e}")
+        fallback_df = pd.DataFrame({
+            "barrier_upper": pd.Series(0.02, index=df.index, name="override_value"),
+            "barrier_lower": pd.Series(-0.02, index=df.index, name="override_value")
+        })
+        if engine is not None:
+            engine.apply_override(
+                point_id="15",
+                raw_value=pd.Series(0.02, index=df.index, name="override_value"),
+                override_value=fallback_df,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_df

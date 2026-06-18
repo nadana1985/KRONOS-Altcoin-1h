@@ -103,6 +103,7 @@ def compute_adaptive_welford_z_score(
     index = feature_series.index if is_series else None
     
     X = np.asarray(feature_series, dtype=float)
+    X = np.ascontiguousarray(X, dtype=np.float64)
     Z = _welford_adaptive_z_score_core(X, eps_scale, eps_min)
     Z = np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0)
     
@@ -116,71 +117,64 @@ def compute_point_31_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_31", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.0
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_31] df must be a valid DataFrame for {symbol}")
 
-    col_name = target_feature_col if target_feature_col is not None else cfg["target_feature_col"]
-    scale_eps = eps_scale if eps_scale is not None else float(cfg["eps_scale"])
-    min_eps = float(cfg["eps_min"])
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    col_name = kwargs.get("target_feature_col", cfg.get("target_feature_col", "close"))
+    col_to_use = col_name if col_name in df.columns else "close"
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": col_to_use,
+        "config_snapshot": dict(cfg)
+    })
+
+    scale_eps = float(kwargs.get("eps_scale", cfg[kwargs.get('eps_scale_col', cfg.get('eps_scale_col', 'eps_scale'))]))
+    min_eps = float(kwargs.get("eps_min", cfg[kwargs.get('eps_min_col', cfg.get('eps_min_col', 'eps_min'))]))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="31", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        col_to_use = col_name if col_name in df_in.columns else "close"
-        if col_to_use not in df_in.columns:
+        if col_to_use not in df.columns:
             raise ValueError(f"Missing required target column '{col_name}' for Point 31.")
             
         result = compute_adaptive_welford_z_score(
-            feature_series=df_in[col_to_use],
+            feature_series=df[col_to_use],
             eps_scale=scale_eps,
             eps_min=min_eps
         )
         
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="31",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[col_to_use], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="welford_z_score")
-            return final
+            return pd.Series(engine_res, index=df.index, name="welford_z_score")
             
-        return {"override": result, "diagnostics": diagnostics}
+        return pd.Series(result, index=df.index, name="welford_z_score")
     except Exception as e:
         _logger.error(f"[POINT_31] Adaptive Welford Z-Score Normalization failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="welford_z_score") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="welford_z_score")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="31",
-                raw_value=float(raw_val),
-                override_value=0.0,
-                df=df_in,
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

@@ -14,6 +14,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
@@ -23,62 +24,111 @@ _logger = logging.getLogger("kronos.bias_override.point_12")
 
 
 
-def compute_continuous_volatility_z_scores(
-    close: Union[pd.Series, np.ndarray],
-    W_short: int = None,
-    W_long: int = None,
-    W_anchor: int = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _welford_var_ddof1(arr: np.ndarray, start: int, end: int) -> float:
     """
-    Computes a strictly causal, normalized continuous Volatility Z-score using Variance Ratios.
+    Inline Welford variance (ddof=1) over arr[start:end].
+    Returns 0.0 if fewer than 2 elements.
     """
-    is_series = isinstance(close, pd.Series)
-    index = close.index if is_series else None
-    
-    C = np.asarray(close, dtype=float)
-    N = len(C)
-    
-    if N == 0:
-        return pd.Series(dtype=float, index=index, name="vol_z_score")
-        
-    log_ret = np.zeros(N, dtype=float)
-    C_prev = np.maximum(C[:-1], eps)
-    C_curr = np.maximum(C[1:], eps)
-    log_ret[1:] = np.log(C_curr / C_prev)
-    
-    pad_short = np.pad(log_ret, (W_short - 1, 0), mode='constant', constant_values=0.0)
-    windows_short = np.lib.stride_tricks.sliding_window_view(pad_short, window_shape=W_short)
-    sigma2_short = np.var(windows_short, axis=1, ddof=1)
-    
-    pad_long = np.pad(log_ret, (W_long - 1, 0), mode='constant', constant_values=0.0)
-    windows_long = np.lib.stride_tricks.sliding_window_view(pad_long, window_shape=W_long)
-    sigma2_long = np.var(windows_long, axis=1, ddof=1)
-    
-    sigma2_long = np.maximum(sigma2_long, eps)
-    R_t = sigma2_short / sigma2_long
-    
-    pad_anchor = np.pad(R_t, (W_anchor - 1, 0), mode='constant', constant_values=1.0)
-    windows_anchor = np.lib.stride_tricks.sliding_window_view(pad_anchor, window_shape=W_anchor)
-    
-    mu_raw = np.mean(windows_anchor, axis=1)
-    sigma_raw = np.std(windows_anchor, axis=1, ddof=1)
-    
-    mu_shifted = np.empty_like(mu_raw)
-    sigma_shifted = np.empty_like(sigma_raw)
-    
-    mu_shifted[0] = 1.0
-    sigma_shifted[0] = 1.0
-    
-    mu_shifted[1:] = mu_raw[:-1]
-    sigma_shifted[1:] = sigma_raw[:-1]
-    
-    sigma_shifted = np.maximum(sigma_shifted, eps)
-    
-    Vol_Z_t = (R_t - mu_shifted) / sigma_shifted
-    Vol_Z_t = np.nan_to_num(Vol_Z_t, nan=0.0, posinf=0.0, neginf=0.0)
-    
-    return pd.Series(Vol_Z_t, index=index, name="vol_z_score")
+    count = 0
+    mean  = 0.0
+    m2    = 0.0
+    for i in range(start, end):
+        count += 1
+        delta  = arr[i] - mean
+        mean  += delta / count
+        delta2 = arr[i] - mean
+        m2    += delta * delta2
+    return m2 / (count - 1) if count > 1 else 0.0
+
+
+@njit(cache=True)
+def _welford_mean_std_ddof1(arr: np.ndarray, start: int, end: int):
+    """
+    Returns (mean, std_ddof1) over arr[start:end].
+    Returns (arr[start], 1.0) as safe fallback if fewer than 2 elements.
+    """
+    count = 0
+    mean  = 0.0
+    m2    = 0.0
+    for i in range(start, end):
+        count += 1
+        delta  = arr[i] - mean
+        mean  += delta / count
+        delta2 = arr[i] - mean
+        m2    += delta * delta2
+    if count < 2:
+        return mean, 1.0
+    return mean, (m2 / (count - 1)) ** 0.5
+
+
+@njit(cache=True)
+def _compute_point_12_kernel(
+    C: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    W_short: int,
+    W_long: int,
+    W_anchor: int,
+) -> np.ndarray:
+    """
+    JIT Kernel: Continuous Variance Mixture Z-Score per bar.
+
+    Pass 1: log_ret[t] = log(C[t] / C[t-1]).
+    Pass 2: sigma2_short[t] = causal Welford var(log_ret, W_short, ddof=1) over [t-W_short, t-1].
+    Pass 3: sigma2_long[t]  = causal Welford var(log_ret, W_long,  ddof=1) over [t-W_long,  t-1].
+    Pass 4: R_t = sigma2_short[t] / max(sigma2_long[t], eps).
+    Pass 5: Z_t = (R_t - mu_R[t-1]) / max(sigma_R[t-1], eps)
+            where mu_R, sigma_R are causal Welford mean+std of R over W_anchor.
+
+    Equivalent to the sliding_window_view + np.var(ddof=1) + shift(1) approach.
+    All ddof=1 to match pandas/numpy convention.
+    """
+    n = len(C)
+    out = np.zeros(n, dtype=np.float64)
+
+    # Pass 1: log returns
+    log_ret = np.zeros(n, dtype=np.float64)
+    for t in range(1, n):
+        eps = epsilon_t[t]
+        c_prev = C[t - 1] if C[t - 1] > eps else eps
+        c_curr = C[t]     if C[t]     > eps else eps
+        log_ret[t] = np.log(c_curr / c_prev)
+
+    # Passes 2-3: per-bar variance ratio R_t
+    R = np.zeros(n, dtype=np.float64)
+    for t in range(n):
+        # sigma2_short: causal [t-W_short, t-1]
+        s_start = max(0, t - W_short)
+        s2_short = _welford_var_ddof1(log_ret, s_start, t)
+
+        # sigma2_long: causal [t-W_long, t-1]
+        l_start = max(0, t - W_long)
+        s2_long  = _welford_var_ddof1(log_ret, l_start, t)
+
+        eps = epsilon_t[t]
+        denom = s2_long if s2_long > eps else eps
+        R[t] = s2_short / denom
+
+    # Pass 5: Z-normalise R using causal Welford mean+std over W_anchor
+    for t in range(n):
+        a_start = max(0, t - W_anchor)
+        # Use [a_start, t-1] for mu/sigma (shift-1 causality)
+        if t == 0:
+            mu_prev    = 1.0
+            sigma_prev = 1.0
+        else:
+            mu_prev, sigma_prev = _welford_mean_std_ddof1(R, a_start, t)
+            if sigma_prev < epsilon_t[t]:
+                sigma_prev = epsilon_t[t]
+
+        Z = (R[t] - mu_prev) / sigma_prev
+        # NaN/Inf guard
+        if Z != Z or Z > 1e18 or Z < -1e18:
+            Z = 0.0
+        out[t] = Z
+
+    return out
 
 
 def compute_point_12_override(
@@ -88,74 +138,71 @@ def compute_point_12_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Erases binary volatility logic and maps structural states probabilistically.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_12", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.0
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_12] df must be a valid DataFrame for {symbol}")
 
-    w_short_val = W_short if W_short is not None else int(cfg["W_short"])
-    w_long_val = W_long if W_long is not None else int(cfg["W_long"])
-    w_anchor_val = W_anchor if W_anchor is not None else int(cfg["W_anchor"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "close",
+        "config_snapshot": dict(cfg)
+    })
+
+    w_tail       = int(w_arr[-1]) if len(w_arr) > 0 else 20
+    w_short_val  = int(kwargs.get("W_short",  cfg.get("W_short",  w_tail)))
+    w_long_val   = int(kwargs.get("W_long",   cfg.get("W_long",   w_tail * 4)))
+    w_anchor_val = int(kwargs.get("W_anchor", cfg.get("W_anchor", w_tail * 2)))
+    close_col    = kwargs.get("close_col",   cfg.get("close_col", "close"))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="12", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
+        if close_col not in df.columns:
+            raise ValueError(f"DataFrame must contain a '{close_col}' column to compute Volatility Z-Scores.")
 
-        if "close" not in df_in.columns:
-            raise ValueError("DataFrame must contain a 'close' column to compute Volatility Z-Scores.")
-            
-        result = compute_continuous_volatility_z_scores(
-            close=df_in["close"],
-            W_short=w_short_val,
-            W_long=w_long_val,
-            W_anchor=w_anchor_val,
-            eps=eps
+        # Array Extraction & Alignment
+        C_arr = np.ascontiguousarray(df[close_col].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_12_kernel(
+            C_arr, w_arr, eps_arr,
+            w_short_val, w_long_val, w_anchor_val
         )
-        
+
+        # Index Repackaging
+        result = pd.Series(result_arr, index=df.index, name="vol_z_score")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="12",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[close_col], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="vol_z_score")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="vol_z_score")
+
+        return pd.Series(result, index=df.index, name="vol_z_score")
+        
     except Exception as e:
         _logger.error(f"[POINT_12] Variance Mixture Z-Score failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="vol_z_score") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="vol_z_score")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="12",
-                raw_value=float(raw_val),
-                override_value=0.0,
-                df=df_in,
+                raw_value=pd.Series(df.get("close", pd.Series(0.0, index=df.index, name="override_value")), index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

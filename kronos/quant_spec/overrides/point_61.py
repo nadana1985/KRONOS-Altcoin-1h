@@ -17,13 +17,14 @@ Realigned to V5 standards:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
 from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_61")
 
@@ -103,66 +104,89 @@ def _causal_evt_gpd_kernel(
 
 
 def compute_point_61_override(
-    raw_vol: pd.Series,
     df: pd.DataFrame,
-    symbol: str,
-    W_t: float = 0.95,      # Dynamic threshold quantile driver
-    epsilon_t: int = 100,   # Dynamic window driver
-    engine: Optional[BiasOverrideEngine] = None,
-    **kwargs,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.Series:
-    """
-    EVT/GPD Tail Risk Adjustment.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_61", engine)
     
-    Parameters
-    ----------
-    raw_vol : pd.Series
-        The base volatility estimate.
-    df : pd.DataFrame
-        Must contain 'close'.
-    symbol : str
-        Asset symbol.
-    W_t : float
-        Threshold quantile driver (e.g., 0.95). Replaces static threshold_quantile config.
-    epsilon_t : int
-        Window driver (e.g., 100). Replaces static min_data_density config.
-    engine : BiasOverrideEngine, optional
-        For logging purposes.
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
         
-    Returns
-    -------
-    pd.Series
-        Tail risk volatility series strictly aligned to df.index.
-    """
+    raw_vol = kwargs.get("raw_vol", None)
+    baseline_fallback = cfg.get("fallback_tail_vol", 0.02)
     
-    if "close" not in df.columns:
+    if df is None or df.empty or "close" not in df.columns:
         logger.warning(f"[POINT_61] Missing 'close' in df for {symbol}. Returning fallback.")
-        return raw_vol if isinstance(raw_vol, pd.Series) else pd.Series(0.02, index=df.index)
+        return raw_vol if isinstance(raw_vol, pd.Series) else pd.Series(baseline_fallback, dtype=np.float64, name="evt_gpd_tail_vol")
         
-    # Transport boundary: Handle input to numpy array safely
-    c = pd.to_numeric(df["close"], errors="coerce").ffill().values
+    n = len(df)
+    c = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].values
     
-    # Structural Boundary: explicit warm-up fallback value
-    baseline_fallback = 0.02
-    
-    # Execute localized JIT kernel with causal boundaries
-    tail_vol_arr = _causal_evt_gpd_kernel(
-        close_arr=c,
-        threshold_quantile=W_t,
-        window=epsilon_t,
-        baseline_vol=baseline_fallback
-    )
-    
-    # Transport boundary: Output strictly aligned to DataFrame index
-    tail_vol_series = pd.Series(tail_vol_arr, index=df.index)
-    
-    logger.info(f"[POINT_61] Completed EVT/GPD override for {symbol} | W_t={W_t}, epsilon_t={epsilon_t}")
-    return tail_vol_series
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_threshold_quantile", 0.95), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_window", 100.0), dtype=np.float64)
+        
+    w_tail = float(w_arr[-1]) if len(w_arr) > 0 else cfg.get("default_threshold_quantile", 0.95)
+    eps_tail = int(eps_arr[-1]) if len(eps_arr) > 0 else int(cfg.get("default_window", 100))
+
+    try:
+        c = np.ascontiguousarray(c, dtype=np.float64)
+        tail_vol_arr = _causal_evt_gpd_kernel(
+            close_arr=c,
+            threshold_quantile=w_tail,
+            window=eps_tail,
+            baseline_vol=baseline_fallback
+        )
+        
+        tail_vol_series = pd.Series(tail_vol_arr, index=df.index, name="evt_gpd_tail_vol", dtype=np.float64)
+        
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": w_tail,
+            "epsilon_t_tail": eps_tail,
+            "input_target": "close",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="61",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=tail_vol_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="evt_gpd_tail_vol", dtype=np.float64)
+            
+        return tail_vol_series
+
+    except Exception as e:
+        logger.error(f"[POINT_61] Override failed: {e}")
+        fallback_res = raw_vol if isinstance(raw_vol, pd.Series) else pd.Series(baseline_fallback, index=df.index, name="evt_gpd_tail_vol", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="61",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 61 V5 EVT GPD Smoke ===")
-    n = 200
+    n = kwargs.get('n', cfg.get('n', 200))
     rng = np.random.default_rng(61)
     rets = rng.normal(0.0005, 0.006, n)
     rets[100:120] = rng.normal(-0.05, 0.03, 20)
@@ -170,7 +194,7 @@ if __name__ == "__main__":
     
     idx = pd.date_range("2020-01-01", periods=n)
     df = pd.DataFrame({"close": c}, index=idx)
-    raw_vol = pd.Series(0.01, index=idx)
+    raw_vol = pd.Series(0.01, index=idx, name="override_value")
     
     final_series = compute_point_61_override(raw_vol, df, "TEST61", W_t=0.95, epsilon_t=50)
     print("Tail Results:")

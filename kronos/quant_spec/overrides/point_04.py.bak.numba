@@ -1,0 +1,143 @@
+"""
+Point 04: Manual Linear Multiplier Bias - Strict Rolling Percentile Rank Transform
+(Vectorized Implementation)
+
+Eliminates arbitrary manual linear multipliers. Maps feature signals into a dynamic
+non-parametric percentile space bound in [0.0, 1.0], using a strict causality barrier.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_04")
+
+
+
+
+
+def compute_strict_rolling_percentile_rank(
+    X: Union[pd.Series, np.ndarray],
+    W: int,
+    warmup_rank: float = None,
+) -> Union[pd.Series, np.ndarray]:
+    """
+    Computes a strictly causal rolling percentile rank.
+    """
+    is_series = isinstance(X, pd.Series)
+    X_arr = np.asarray(X, dtype=float)
+    
+    N = len(X_arr)
+    
+    # Initialize output array with the neutral warmup_rank baseline for warm-up index 't' < W
+    R = np.full(N, warmup_rank, dtype=float)
+    
+    if N > W:
+        windows = np.lib.stride_tricks.sliding_window_view(X_arr, window_shape=W)
+        X_hist = windows[:-1]  # shape: (N - W, W)
+        X_t = X_arr[W:]  # shape: (N - W,)
+        X_t_expanded = X_t[:, np.newaxis]  # shape: (N - W, 1)
+        
+        indicators = (X_hist <= X_t_expanded)
+        valid_hist = ~np.isnan(X_hist)
+        indicators = indicators & valid_hist
+        valid_counts = valid_hist.sum(axis=1)
+        
+        valid_counts = np.maximum(valid_counts, 1)
+        rank_t = indicators.sum(axis=1) / valid_counts
+        rank_t = np.where(np.isnan(X_t), warmup_rank, rank_t)
+        
+        R[W:] = rank_t
+        
+    R = np.clip(R, 0.0, 1.0)
+        
+    if is_series:
+        return pd.Series(R, index=X.index, name="rank_transform")
+        
+    return R
+
+
+def compute_point_04_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_04", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_04] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    _W_t_arr = np.asarray(W_t)
+
+    _eps_arr = np.asarray(epsilon_t)
+
+    diagnostics = {"status": "applied"}
+
+    diagnostics.update({
+
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+
+        "config_snapshot": dict(cfg)
+
+    })
+    window = int(kwargs.get("W", cfg.get("W", w_arr[-1] if len(w_arr) > 0 else 50)))
+    warmup_rank = float(cfg[kwargs.get('warmup_rank_col', cfg.get('warmup_rank_col', 'warmup_rank'))])
+    
+    try:
+        signal = kwargs.get("history_proxy", kwargs.get("signal"))
+        if signal is None:
+            target_column = kwargs.get("target_column")
+            price_col = kwargs.get("price_col", cfg.get("price_col", "close"))
+            if target_column is not None and target_column in df.columns:
+                signal = df[target_column]
+            elif price_col in df.columns:
+                signal = df[price_col]
+            else:
+                signal = df.iloc[:, 0]
+                
+        result = compute_strict_rolling_percentile_rank(signal, W=window, warmup_rank=warmup_rank)
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="04",
+                raw_value=pd.Series(signal, index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="rank_transform")
+            
+        return pd.Series(result, index=df.index, name="rank_transform")
+        
+    except Exception as e:
+        _logger.error(f"[POINT_04] Rolling Rank Transform failed for {symbol}: {e}")
+        fallback_val = pd.Series(warmup_rank, index=df.index, name="rank_transform")
+        if engine is not None:
+            engine.apply_override(
+                point_id="04",
+                raw_value=pd.Series(signal if 'signal' in locals() else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_val,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_val

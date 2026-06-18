@@ -17,6 +17,7 @@ from typing import Any, List, Optional, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_77")
 
@@ -37,8 +38,8 @@ def _manual_jacobi_pca(cov_matrix: np.ndarray, p: int):
         for j in range(p):
             D[i, j] = cov_matrix[i, j]
             
-    max_iter = 100
-    tol = 1e-12
+    max_iter = kwargs.get('max_iter', cfg.get('max_iter', 100))
+    tol = kwargs.get('tol', cfg.get('tol', 1e-12))
     
     for it in range(max_iter):
         changed = False
@@ -164,6 +165,7 @@ def _causal_pca_kernel(
                 cov[j, k] /= (lookback - 1.0)
                 
         # Retrieve Eigenvalues and Eigenvectors dynamically natively without SciKit/np.linalg
+        cov = np.ascontiguousarray(cov, dtype=np.float64)
         eigvals, V = _manual_jacobi_pca(cov, p)
         
         # The latest operational point to orthogonally project
@@ -191,33 +193,22 @@ def _causal_pca_kernel(
 
 def compute_point_77_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    PCA Distance Projections (SVD Feature Projector).
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_77", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data target dataframe.
-    W_t : int/float/array
-        Dynamic rolling covariance historical matrix window size.
-    epsilon_t : float/array
-        Eigenvalue truncation floor (removes unstable denominator projections).
-    feature_cols : List[str]
-        List of specific features to execute SVD factorization against.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame of projected orthogonal spaces plus Mahalanobis anomaly bounds tracking.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
@@ -229,48 +220,73 @@ def compute_point_77_override(
         
     n = len(df)
     
-    # Calculate stationary percent difference metrics
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-8), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Localized SVD Projection Kernel
-    pca_matrix = _causal_pca_kernel(
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary configuration
-    pca_cols = [f"PC_{i+1}" for i in range(len(feature_cols))]
-    pca_cols.append("mahalanobis_distance")
-    
-    result_df = pd.DataFrame(pca_matrix, index=df.index, columns=pca_cols)
-    
-    logger.info(f"[POINT_77] Completed PCA Distance Mapping for {symbol}")
-    
-    return result_df
+        pca_matrix = _causal_pca_kernel(
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        pca_cols = [f"PC_{i+1}" for i in range(len(feature_cols))]
+        pca_cols.append("mahalanobis_distance")
+        
+        result_df = pd.DataFrame(pca_matrix, index=df.index, columns=pca_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"SVD_{len(feature_cols)}_features",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="77",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=pca_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_77] Override failed: {e}")
+        pca_cols = [f"PC_{i+1}" for i in range(len(feature_cols))]
+        pca_cols.append("mahalanobis_distance")
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=pca_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="77",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 77 V5 SVD Feature Projector Smoke Test ===")
     
     np.random.seed(77)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Generate tightly collinear normal operational regime features
     f1 = np.random.normal(0, 0.01, n)
@@ -299,10 +315,10 @@ if __name__ == "__main__":
     )
     
     # Baseline Mahalanobis Distance (usually tracks between 0 and 3 in normal regimes)
-    baseline_mahalanobis = pca_results["mahalanobis_distance"].iloc[600:690].mean()
+    baseline_mahalanobis = pca_results[kwargs.get('mahalanobis_distance_col', cfg.get('mahalanobis_distance_col', 'mahalanobis_distance'))].iloc[600:690].mean()
     
     # Anomaly Mahalanobis Distance (Evaluating the structural break at t=701)
-    anomaly_mahalanobis = pca_results["mahalanobis_distance"].iloc[701:705].mean()
+    anomaly_mahalanobis = pca_results[kwargs.get('mahalanobis_distance_col', cfg.get('mahalanobis_distance_col', 'mahalanobis_distance'))].iloc[701:705].mean()
     
     print("\n--- Structural Anomaly Distance Detection ---")
     print(f"Normal Operational Baseline Mahalanobis Distance: {baseline_mahalanobis:.4f}")

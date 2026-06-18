@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,70 +21,94 @@ _logger = logging.getLogger("kronos.bias_override.point_21")
 
 
 
-def compute_amihud_illiquidity_proxy(
-    open_price: Union[pd.Series, np.ndarray],
-    close_price: Union[pd.Series, np.ndarray],
-    quote_volume: Union[pd.Series, np.ndarray],
-    W: int = None,
-    eps_scale: float = None,
-    eps_min: float = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _compute_point_21_kernel(
+    O: np.ndarray,
+    C: np.ndarray,
+    Q: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    eps_scale: float,
+    eps_min: float,
+) -> np.ndarray:
     """
-    Computes a strictly causal, dynamic Amihud Illiquidity proxy scaling real-time price impact.
+    JIT Kernel: Amihud Illiquidity Proxy per bar.
+
+    For each bar t (causal window [t-W:t-1], shift-1):
+      abs_log_ret[t] = abs(log(max(C[t], eps) / max(O[t], eps)))
+      sum_ret  = sum(abs_log_ret[start:t])
+      sum_Q    = sum(Q[start:t])
+      std_Q    = std(Q[start:t], ddof=1)  via Welford
+      eps_dyn  = max(std_Q * eps_scale, eps_min)
+      Lambda   = sum_ret / (sum_Q + eps_dyn)
+
+    Bar 0 fallback: global mean * W and global std as warmup values.
+    Equivalent to: sliding_window_view + sum/std + shift(1) approach.
     """
-    is_series = isinstance(close_price, pd.Series)
-    index = close_price.index if is_series else None
-    
-    O = np.asarray(open_price, dtype=float)
-    C = np.asarray(close_price, dtype=float)
-    Q = np.asarray(quote_volume, dtype=float)
-    
-    N = len(C)
-    
-    if N == 0:
-        return pd.Series(dtype=float, index=index, name="amihud_illiquidity")
-        
-    O_safe = np.maximum(O, eps)
-    C_safe = np.maximum(C, eps)
-    
-    abs_log_ret = np.abs(np.log(C_safe / O_safe))
-    
-    safe_ret_mean = np.mean(abs_log_ret) if N > 0 else 0.0
-    safe_q_mean = np.mean(Q) if N > 0 else 1.0
-    
-    pad_abs_ret = np.pad(abs_log_ret, (W - 1, 0), mode='constant', constant_values=safe_ret_mean)
-    pad_Q = np.pad(Q, (W - 1, 0), mode='constant', constant_values=safe_q_mean)
-    
-    windows_ret = np.lib.stride_tricks.sliding_window_view(pad_abs_ret, window_shape=W)
-    windows_Q = np.lib.stride_tricks.sliding_window_view(pad_Q, window_shape=W)
-    
-    sum_abs_ret_raw = np.sum(windows_ret, axis=1)
-    sum_Q_raw = np.sum(windows_Q, axis=1)
-    
-    std_Q_raw = np.std(windows_Q, axis=1, ddof=1)
-    std_Q_raw = np.nan_to_num(std_Q_raw, nan=0.0)
-    
-    sum_abs_ret_t = np.empty_like(sum_abs_ret_raw)
-    sum_Q_t = np.empty_like(sum_Q_raw)
-    std_Q_t = np.empty_like(std_Q_raw)
-    
-    sum_abs_ret_t[0] = safe_ret_mean * W
-    sum_Q_t[0] = safe_q_mean * W
-    std_Q_t[0] = np.std(Q) if N > 0 else 1.0
-    
-    sum_abs_ret_t[1:] = sum_abs_ret_raw[:-1]
-    sum_Q_t[1:] = sum_Q_raw[:-1]
-    std_Q_t[1:] = std_Q_raw[:-1]
-    
-    epsilon_t = np.maximum(std_Q_t * eps_scale, eps_min)
-    
-    denominator = sum_Q_t + epsilon_t
-    Lambda_t = sum_abs_ret_t / denominator
-    
-    Lambda_t = np.nan_to_num(Lambda_t, nan=0.0, posinf=0.0, neginf=0.0)
-    
-    return pd.Series(Lambda_t, index=index, name="amihud_illiquidity")
+    n = len(C)
+    out = np.zeros(n, dtype=np.float64)
+
+    # Pre-compute abs_log_ret
+    abs_ret = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        eps = epsilon_t[i]
+        o_s = O[i] if O[i] > eps else eps
+        c_s = C[i] if C[i] > eps else eps
+        abs_ret[i] = abs(np.log(c_s / o_s))
+
+    # Global safe stats for warmup fallback
+    g_sum_ret = 0.0
+    g_sum_q   = 0.0
+    for i in range(n):
+        g_sum_ret += abs_ret[i]
+        g_sum_q   += Q[i]
+    g_mean_ret = g_sum_ret / n if n > 0 else 0.0
+    g_mean_q   = g_sum_q   / n if n > 0 else 1.0
+    g_m2_q = 0.0
+    for i in range(n):
+        d = Q[i] - g_mean_q
+        g_m2_q += d * d
+    g_std_q = (g_m2_q / (n - 1)) ** 0.5 if n > 1 else 1.0
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 2:
+            w = 2
+        start = max(0, t - w)
+        count = t - start  # [start, t-1] strictly causal
+
+        if count < 2:
+            # Warmup: use global stats scaled to W
+            sum_ret  = g_mean_ret * w
+            sum_q    = g_mean_q   * w
+            std_q    = g_std_q
+        else:
+            sum_ret = 0.0
+            mean_q  = 0.0
+            m2_q    = 0.0
+            c       = 0
+            for i in range(start, t):
+                sum_ret += abs_ret[i]
+                c += 1
+                delta   = Q[i] - mean_q
+                mean_q += delta / c
+                delta2  = Q[i] - mean_q
+                m2_q   += delta * delta2
+            sum_q = mean_q * count
+            std_q = (m2_q / (c - 1)) ** 0.5 if c > 1 else g_std_q
+
+        eps_dyn = std_q * eps_scale
+        if eps_dyn < eps_min:
+            eps_dyn = eps_min
+
+        denom = sum_q + eps_dyn
+        lam = sum_ret / denom
+        if lam != lam or lam > 1e18 or lam < 0.0:
+            lam = 0.0
+        out[t] = lam
+
+    return out
 
 
 def compute_point_21_override(
@@ -93,80 +118,74 @@ def compute_point_21_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_21", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.0
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_21] df must be a valid DataFrame for {symbol}")
 
-    w_val = W if W is not None else int(cfg["W"])
-    vol_col = volume_col if volume_col is not None else cfg["volume_col"]
-    eps_scale = float(cfg["eps_scale"])
-    eps_min = float(cfg["eps_min"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    vol_col   = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    open_col  = kwargs.get("open_col",   cfg.get("open_col",   "open"))
+    close_col = kwargs.get("close_col",  cfg.get("close_col",  "close"))
+    col_to_use = vol_col if vol_col in df.columns else "volume"
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": col_to_use,
+        "config_snapshot": dict(cfg)
+    })
+
+    eps_scale_val = float(kwargs.get("eps_scale", cfg.get("eps_scale", 1.0)))
+    eps_min_val   = float(kwargs.get("eps_min",   cfg.get("eps_min",   1e-8)))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="21", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        col_to_use = vol_col if vol_col in df_in.columns else "volume"
-        req_cols = ["open", "close", col_to_use]
-        missing = [c for c in req_cols if c not in df_in.columns]
-        
+        missing = [c for c in [open_col, close_col, col_to_use] if c not in df.columns]
         if missing:
             raise ValueError(f"Missing required columns for Point 21: {missing}")
-            
-        result = compute_amihud_illiquidity_proxy(
-            open_price=df_in["open"],
-            close_price=df_in["close"],
-            quote_volume=df_in[col_to_use],
-            W=w_val,
-            eps_scale=eps_scale,
-            eps_min=eps_min,
-            eps=eps
+
+        # Array Extraction & Alignment
+        O_arr = np.ascontiguousarray(df[open_col].values,   dtype=np.float64)
+        C_arr = np.ascontiguousarray(df[close_col].values,  dtype=np.float64)
+        Q_arr = np.ascontiguousarray(df[col_to_use].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_21_kernel(
+            O_arr, C_arr, Q_arr, w_arr, eps_arr, eps_scale_val, eps_min_val
         )
-        
+
+        # Index Repackaging
+        result = pd.Series(result_arr, index=df.index, name="amihud_illiquidity")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="21",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[col_to_use], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="amihud_illiquidity")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="amihud_illiquidity")
+
+        return pd.Series(result, index=df.index, name="amihud_illiquidity")
     except Exception as e:
         _logger.error(f"[POINT_21] Amihud Illiquidity Scaling failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="amihud_illiquidity") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="amihud_illiquidity")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="21",
-                raw_value=float(raw_val),
-                override_value=0.0,
-                df=df_in,
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

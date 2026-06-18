@@ -10,6 +10,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_96")
 
@@ -126,53 +127,99 @@ def _compute_min_var_kernel(returns_matrix: np.ndarray, W_t: np.ndarray, epsilon
 
 def compute_point_96_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    asset_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Dynamic Minimum Variance Asset Allocation Sizing Adapter.
-    """
-    if asset_cols is None or len(asset_cols) == 0:
-        logger.warning(f"[POINT_96] No asset columns provided for {symbol}. Returning empty DataFrame.")
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_96", engine)
+    
+    asset_cols = kwargs.get("asset_cols", None)
+
+    if df is None or df.empty:
+        return pd.DataFrame(index=df.index if df is not None else [])
+        
+    if asset_cols is None:
+        asset_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+        
+    if not asset_cols:
         return pd.DataFrame(index=df.index)
         
     for col in asset_cols:
         if col not in df.columns:
-            logger.warning(f"[POINT_96] Asset column {col} missing for {symbol}. Returning empty DataFrame.")
             return pd.DataFrame(index=df.index)
-            
+
     n = len(df)
-    returns_matrix = df[asset_cols].fillna(0.0).values
-    
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
+
+    _W = np.asarray(W_t, dtype=np.float64)
+    if _W.ndim == 0 or len(_W) == 1:
+        w_arr = np.full(n, float(_W.item() if _W.ndim == 0 else _W[0]))
+    elif len(_W) != n:
+        w_arr = np.full(n, float(_W[-1]) if len(_W) > 0 else float(cfg.get("default_lookback", 20.0)))
     else:
-        W_t_arr = np.full(n, int(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        epsilon_t_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        epsilon_t_arr = epsilon_t
+        w_arr = _W
+
+    _eps = np.asarray(epsilon_t, dtype=np.float64)
+    if _eps.ndim == 0 or len(_eps) == 1:
+        eps_arr = np.full(n, float(_eps.item() if _eps.ndim == 0 else _eps[0]))
+    elif len(_eps) != n:
+        eps_arr = np.full(n, float(_eps[-1]) if len(_eps) > 0 else float(cfg.get("default_epsilon", 1e-4)))
     else:
-        epsilon_t_arr = np.full(n, float(epsilon_t))
+        eps_arr = _eps
+
+    try:
+        returns_matrix = df[asset_cols].fillna(0.0).values
         
-    weights_matrix = _compute_min_var_kernel(returns_matrix, W_t_arr, epsilon_t_arr)
-    
-    weights_df = pd.DataFrame(weights_matrix, index=df.index, columns=[f"{col}_weight" for col in asset_cols])
-    
-    logger.info(f"[POINT_96] Completed Min-Var Allocation organically accurately logically explicitly natively for {symbol}")
-    
-    return weights_df
+        returns_matrix = np.ascontiguousarray(returns_matrix, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        weights_matrix = _compute_min_var_kernel(returns_matrix, W_t_arr, eps_arr)
+        
+        weight_cols = [f"{col}_weight" for col in asset_cols]
+        result_df = pd.DataFrame(weights_matrix, index=df.index, columns=weight_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if n > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if n > 0 else None,
+            "input_target": f"MinVar_{len(asset_cols)}_assets",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="96",
+                raw_value=pd.Series(df[asset_cols[0]] if asset_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=weight_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_96] Override failed: {e}")
+        weight_cols = [f"{col}_weight" for col in asset_cols]
+        fallback_res = pd.DataFrame(1.0 / len(asset_cols), index=df.index, columns=weight_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="96",
+                raw_value=pd.Series(df[asset_cols[0]] if asset_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 if __name__ == "__main__":
     print("=== Point 96 V5 Min-Var Allocation Smoke Test ===")
     np.random.seed(96)
-    n = 100
+    n = kwargs.get('n', cfg.get('n', 100))
     
     # Generate 3 correlated assets
     asset_A = np.random.randn(n) * 0.01
@@ -190,8 +237,8 @@ if __name__ == "__main__":
     # Test strict parameter-free execution using dynamic inputs
     weights_out = compute_point_96_override(
         df=test_df, 
-        W_t=20, 
-        epsilon_t=1e-4, 
+        W_t=np.full(n, 20.0), 
+        epsilon_t=np.full(n, 1e-4), 
         asset_cols=assets, 
         symbol="TEST96"
     )

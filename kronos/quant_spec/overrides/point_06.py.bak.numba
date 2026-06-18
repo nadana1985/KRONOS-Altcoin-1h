@@ -1,0 +1,164 @@
+"""
+Point 06: Discrete Liquidity Filtering Bias - Continuous Amihud Decay Adjuster
+(Vectorized & Scalar Hardened Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_06")
+
+
+
+
+
+def compute_continuous_amihud_decay(
+    close: Union[pd.Series, np.ndarray],
+    open_price: Union[pd.Series, np.ndarray],
+    quote_volume: Union[pd.Series, np.ndarray],
+    W: int = None,
+    lambda_decay: float = None,
+    eps_scale: float = None,
+    eps_min: float = None,
+    eps: float = None
+) -> Union[pd.Series, np.ndarray]:
+    """
+    Computes the Continuous Amihud Decay weight for each bar.
+    """
+    is_series = isinstance(close, pd.Series)
+    
+    C = np.asarray(close, dtype=float)
+    O = np.asarray(open_price, dtype=float)
+    Q = np.asarray(quote_volume, dtype=float)
+    
+    N = len(C)
+    w_t = np.ones(N, dtype=float)
+    
+    if N >= W:
+        O_safe = np.maximum(O, eps)
+        C_safe = np.maximum(C, eps)
+        
+        abs_log_ret = np.abs(np.log(C_safe / O_safe))
+        
+        Q_windows = np.lib.stride_tricks.sliding_window_view(Q, window_shape=W)
+        num_windows = np.lib.stride_tricks.sliding_window_view(abs_log_ret, window_shape=W)
+        
+        Q_std = np.std(Q_windows, axis=1)
+        eps_t = np.maximum(Q_std * eps_scale, eps_min)
+        
+        eps_t_expanded = eps_t[:, np.newaxis]
+        fractions = num_windows / (Q_windows + eps_t_expanded)
+        
+        Rliq_t = np.mean(fractions, axis=1)
+        decay_weights = np.exp(-lambda_decay * Rliq_t)
+        
+        w_t[W - 1:] = decay_weights
+        
+    w_t = np.clip(w_t, eps, 1.0)
+    
+    if is_series:
+        return pd.Series(w_t, index=close.index, name="amihud_decay_weight")
+        
+    return w_t
+
+
+def compute_point_06_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    V5 Continuous Amihud Decay Adjuster
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_06", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_06] df must be a valid DataFrame for {symbol}")
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+    
+    # TODO(V5-Core): Make Continuous Amihud decay accept full W_t arrays directly instead of scalars.
+    w_val = int(kwargs.get("W", cfg.get("W", w_arr[-1] if len(w_arr) > 0 else 24)))
+    lambda_val = float(kwargs.get("lambda_decay", cfg.get("lambda_decay", 2.0)))
+    eps_scale_val = float(cfg.get("eps_scale", 1.0))
+    eps_min_val = float(cfg.get("eps_min", 1e-8))
+    eps_val = float(cfg.get("epsilon", eps_arr[-1] if len(eps_arr) > 0 else 1e-8))
+    
+    try:
+        close_col = kwargs.get("close_col", cfg.get("close_col", "close"))
+        open_col = kwargs.get("open_col", cfg.get("open_col", "open"))
+        vol_col = kwargs.get("vol_col", cfg.get("vol_col", "quote_asset_volume"))
+        
+        actual_vol = vol_col if vol_col in df.columns else ("volume" if "volume" in df.columns else None)
+        
+        if close_col not in df.columns or open_col not in df.columns or actual_vol is None:
+            raise ValueError("Missing required OHLCV columns.")
+            
+        decay_series = compute_continuous_amihud_decay(
+            close=df[close_col],
+            open_price=df[open_col],
+            quote_volume=df[actual_vol],
+            W=w_val,
+            lambda_decay=lambda_val,
+            eps_scale=eps_scale_val,
+            eps_min=eps_min_val,
+            eps=eps_val
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="06",
+                raw_value=pd.Series(1.0, index=df.index, name="override_value"), 
+                override_value=decay_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="amihud_decay_weight")
+            
+        return decay_series
+        
+    except Exception as e:
+        _logger.error(f"[POINT_06] Continuous Amihud Decay failed for {symbol}: {e}")
+        fallback_res = pd.Series(1.0, index=df.index, name="amihud_decay_weight")
+        if engine is not None:
+            engine.apply_override(
+                point_id="06",
+                raw_value=pd.Series(1.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

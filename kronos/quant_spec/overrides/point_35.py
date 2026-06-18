@@ -94,39 +94,66 @@ def compute_point_35_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    V5 Causal Purged and Embargoed CV size adjuster.
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_35", engine)
+    
+    if df is None or not isinstance(df, pd.DataFrame):
+        return pd.Series(dtype=np.float64, index=df.index if df is not None else None, name="purged_cv_size")
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+    
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
 
-    if isinstance(raw_train_size, pd.DataFrame):
-        df_in = raw_train_size
-        raw_val = max(10, len(df_in) // 3)
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+    
+    raw_train_size = kwargs.get("raw_train_size")
+    if raw_train_size is None:
+        raw_val = max(int(cfg.get("min_train_size", 10)), len(df) // int(cfg.get("train_split_divisor", 3)))
+    elif isinstance(raw_train_size, (int, float)):
+        raw_val = int(raw_train_size)
     else:
-        df_in = df
-        raw_val = raw_train_size if raw_train_size is not None else max(10, len(df_in) // 3)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
-
+        raw_val = int(len(raw_train_size))
+        
+    purge_ratio = float(cfg.get("fallback_purge_ratio", 0.1))
+    
     try:
-        purge_ratio = float(cfg["fallback_purge_ratio"])
-        override_val = int(int(raw_val) * (1.0 - purge_ratio))
+        # TODO(V5-Core): Compute actual temporal bounds using W_t lengths
+        override_val = int(raw_val * (1.0 - purge_ratio))
+        override_series = pd.Series(override_val, index=df.index, name="purged_cv_size")
         
         if engine is not None:
-            return engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="35",
-                raw_value=int(raw_val),
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(raw_val, index=df.index, name="override_value"),
+                override_value=override_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-        return override_val
+            return pd.Series(engine_res, index=df.index, name="purged_cv_size")
+            
+        return override_series
     except Exception as e:
+        logger.error(f"[POINT_35] Override failed: {e}")
         _logger.debug(f"[POINT_35] Error: {e}")
-        return int(raw_val)
+        return pd.Series(raw_val, index=df.index, name="purged_cv_size")

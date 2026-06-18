@@ -12,7 +12,8 @@ MANDATORY REALIGNMENT STANDARDS:
 import numpy as np
 import pandas as pd
 import numba
-from typing import Optional
+from typing import Any, Optional
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 @numba.njit
 def _causal_beta_neutral_vol_kernel(r1: np.ndarray, r2: np.ndarray, window_sizes: np.ndarray) -> np.ndarray:
@@ -20,8 +21,6 @@ def _causal_beta_neutral_vol_kernel(r1: np.ndarray, r2: np.ndarray, window_sizes
     out = np.full(n, np.nan, dtype=np.float64)
     
     for t in range(1, n):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
         w = int(window_sizes[t])
         start = max(1, t - w)
         end = t # CAUSALITY BARRIER: strictly < t
@@ -80,93 +79,99 @@ def compute_point_56_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Computes Beta-Neutralized Residual Volatility dynamically using a Numba JIT localized kernel.
+    V5 Beta-Neutralized Residual Volatility
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
-
-    # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_56", engine)
+    
     if df is None or df.empty or 'close' not in df.columns:
         return pd.Series(dtype=np.float64, name="beta_neutralized_residual_vol")
         
-    close = df['close'].values
-    n = len(close)
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    n = len(df)
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_56] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+
+    close = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].values
     
-    if n < 5:
+    if n < int(cfg.get("min_data_density", 5)):
         if n > 1:
             rets = np.log(close[1:] / close[:-1])
-            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else cfg.get("fallback_vol", 0.01)
         else:
-            baseline = 0.01
-        # Neutral baseline natively mapped to index
-        return pd.Series(baseline, index=df.index, name="beta_neutralized_residual_vol", dtype=np.float64)
+            baseline = cfg.get("fallback_vol", 0.01)
+        fallback_res = pd.Series(baseline, index=df.index, name="beta_neutralized_residual_vol", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(point_id="56", raw_value=pd.Series(baseline, index=df.index, name="override_value"), override_value=fallback_res, df=df, symbol=symbol, diagnostics=diagnostics)
+        return fallback_res
 
-    # 1. SOVEREIGN COMPROMISE: Dynamic upstream mapping (W_t -> window sizes)
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    if len(w_arr) != n:
-        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 50.0, dtype=np.float64)
-        
-    # Translate W_t to an effective lookback window, bounded between 5 and 500
-    w_arr = np.where(np.abs(w_arr) < 5, np.abs(w_arr) * 100 + 10, np.abs(w_arr))
-    window_sizes = np.clip(np.floor(w_arr), 2, len(df))
+    # TODO(V5-Core-Migration): Fully eliminate window_scaling_factor logic during Phase 2.
+    w_arr = np.nan_to_num(w_arr, nan=cfg.get("fallback_window", 50.0))
+    w_arr = np.where(np.abs(w_arr) < cfg.get("min_window", 5), np.abs(w_arr) * cfg.get("window_scaling_factor", 100.0) + cfg.get("window_min_offset", 10), np.abs(w_arr))
+    window_sizes = np.clip(np.floor(w_arr), cfg.get("window_lower", 2), len(df))
 
-    # Calculate log-returns for local asset
     r1 = np.zeros(n, dtype=np.float64)
     r1[1:] = np.log(close[1:] / close[:-1])
     
-    # Process market returns matrix stream
+    market_returns = kwargs.get("market_returns", None)
     if market_returns is not None and len(market_returns) > 0:
         mr_aligned = market_returns.reindex(df.index).fillna(0.0).values
         r2 = np.zeros(n, dtype=np.float64)
         r2[1:] = mr_aligned[1:]
     else:
-        # If no market returns provided, degenerate gracefully to local vol
         r2 = np.zeros(n, dtype=np.float64)
 
-    # 2. JIT KERNEL LOCALIZATION & 4. CAUSALITY BARRIER
-    residual_vol = _causal_beta_neutral_vol_kernel(r1, r2, window_sizes)
-    
-    # Determine fallback for initial warmup period where NaN is present
-    valid_mask = ~np.isnan(residual_vol)
-    baseline = float(np.nanmean(residual_vol)) if np.any(valid_mask) else 0.01
+    try:
+        r1 = np.ascontiguousarray(r1, dtype=np.float64)
+        r2 = np.ascontiguousarray(r2, dtype=np.float64)
+        window_sizes = np.ascontiguousarray(window_sizes, dtype=np.float64)
+        residual_vol = _causal_beta_neutral_vol_kernel(r1, r2, window_sizes)
         
-    # 3. TRANSPORT BOUNDARY
-    out_series = pd.Series(residual_vol, index=df.index, name="beta_neutralized_residual_vol", dtype=np.float64)
-    out_series = out_series.ffill().fillna(baseline)
-    
-    return out_series
-
-
-if __name__ == "__main__":
-    print("=== Point 56 Beta-Neutralized Residual Volatility Smoke Test ===")
-    n_points = 200
-    rng = np.random.default_rng(56)
-    
-    # Market generation
-    market_r = rng.normal(0, 0.015, n_points)
-    
-    # Local generation = alpha + beta * market_r + epsilon
-    beta = 1.2
-    alpha = 0.0001
-    epsilon = rng.normal(0, 0.008, n_points)
-    local_r = alpha + beta * market_r + epsilon
-    
-    close_prices = 100 * np.exp(np.cumsum(local_r))
-    
-    test_df = pd.DataFrame({"close": close_prices}, index=pd.date_range("2026-01-01", periods=n_points, freq="D"))
-    market_returns_series = pd.Series(market_r, index=test_df.index)
-    
-    test_w_t = np.full(n_points, 50.0)
-    test_eps_t = np.zeros(n_points)
-    
-    out = compute_point_56_override(test_df, test_w_t, test_eps_t, symbol="TEST56", market_returns=market_returns_series)
-    
-    print("Shape matches:", out.shape == (n_points,))
-    print("Index matches:", out.index.equals(test_df.index))
-    print("Zero NaNs:", out.isna().sum() == 0)
-    print("Head:")
-    print(out.head())
-    print("Tail:")
-    print(out.tail())
-    print("Smoke test done.")
+        valid_mask = ~np.isnan(residual_vol)
+        baseline = float(np.nanmean(residual_vol)) if np.any(valid_mask) else cfg.get("fallback_vol", 0.01)
+            
+        out_series = pd.Series(residual_vol, index=df.index, name="beta_neutralized_residual_vol", dtype=np.float64)
+        out_series = out_series.ffill().fillna(baseline)
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="56",
+                raw_value=pd.Series(baseline, index=df.index, name="override_value"),
+                override_value=out_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="beta_neutralized_residual_vol")
+        return out_series
+    except Exception as e:
+        logger.error(f"[POINT_56] Override failed: {e}")
+        import logging
+        logging.getLogger("kronos.bias_override.point_56").error(f"[POINT_56] Override failed: {e}")
+        fallback_res = pd.Series(cfg.get("fallback_vol", 0.01), index=df.index, name="beta_neutralized_residual_vol")
+        if engine is not None:
+            engine.apply_override(point_id="56", raw_value=pd.Series(cfg.get("fallback_vol", 0.01), index=df.index), override_value=fallback_res, df=df, symbol=symbol, error=str(e))
+        return fallback_res

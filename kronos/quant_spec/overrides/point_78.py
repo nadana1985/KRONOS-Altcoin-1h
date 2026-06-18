@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_78")
 
@@ -112,75 +113,88 @@ def _triple_barrier_kernel(
 
 def compute_point_78_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Volatility-Symmetric Triple-Barrier Labeling Engine.
-    
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input targeted asset data.
-    W_t : int/float/array
-        Vertical Barrier (forward prediction bar horizon).
-    epsilon_t : float/array
-        Horizontal Barrier coefficient (rolling volatility multiplier).
-    symbol : str
-        Optional string identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Trinary labels strictly constrained with specific returns and duration mapped to df.index.
-    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_78", engine)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or "close" not in df.columns:
         return pd.DataFrame(columns=["label", "ret_at_breach", "bars_held"])
         
     n = len(df)
     
-    price_arr = pd.to_numeric(df["close"], errors="coerce").ffill().values
-    # Clean zero-price faults
-    price_arr = np.where(price_arr <= 0, 1e-6, price_arr)
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_horizon", 15), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_multiplier", 2.0), dtype=np.float64)
+
+    try:
+        price_arr = pd.to_numeric(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], errors="coerce").ffill().values
+        price_arr = np.where(price_arr <= 0, cfg.get("min_price", 1e-6), price_arr)
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        price_arr = np.ascontiguousarray(price_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Localized JIT Kernel
-    tb_matrix = _triple_barrier_kernel(
-        price_arr=price_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr,
-        vol_window=50
-    )
-    
-    # Transport boundary execution
-    result_df = pd.DataFrame(tb_matrix, index=df.index, columns=["label", "ret_at_breach", "bars_held"])
-    
-    logger.info(f"[POINT_78] Completed Triple-Barrier Label Extraction tracking for {symbol}")
-    
-    return result_df
+        tb_matrix = _triple_barrier_kernel(
+            price_arr=price_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr,
+            vol_window=cfg.get("vol_window", 50)
+        )
+        
+        result_df = pd.DataFrame(tb_matrix, index=df.index, columns=["label", "ret_at_breach", "bars_held"])
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": "close",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="78",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=["label", "ret_at_breach", "bars_held"])
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_78] Override failed: {e}")
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=["label", "ret_at_breach", "bars_held"])
+        if engine is not None:
+            engine.apply_override(
+                point_id="78",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 78 V5 Triple-Barrier Labeling Smoke Test ===")
     
     np.random.seed(78)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Synthesize price sequence featuring varying volatility
     rets = np.random.normal(0, 0.015, n)
@@ -200,7 +214,7 @@ if __name__ == "__main__":
     # epsilon_t (Horizontal Target Volatility Scaling) = 2.0x standard deviations
     tb_results = compute_point_78_override(df, W_t=15, epsilon_t=2.0, symbol="SYNTH_TB_TEST")
     
-    labels = tb_results["label"]
+    labels = tb_results[kwargs.get('label_col', cfg.get('label_col', 'label'))]
     
     # Test Space Boundary Distribution
     dist = labels.value_counts().to_dict()

@@ -11,6 +11,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_98")
 
@@ -61,50 +62,97 @@ def _compute_inventory_skew_kernel(
 
 def compute_point_98_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],      # Inventory asset units 'q'
-    epsilon_t: Union[float, np.ndarray, pd.Series],   # Inventory risk aversion coefficient 'gamma'
-    returns_col: str = "returns",
-    vol_lookback: int = 20,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    High-Frequency Inventory-Skew Penalty Modeler Adapter.
-    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_98", engine)
+    
+    returns_col = kwargs.get("returns_col", cfg.get("returns_col", "returns"))
+    vol_lookback = int(kwargs.get("vol_lookback", cfg.get("vol_lookback", 20)))
+
+    if df is None or df.empty:
+        return pd.Series(name="inventory_skew_penalty", dtype=np.float64)
+        
     n = len(df)
-    
-    returns = pd.to_numeric(df.get(returns_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
-    
-    if isinstance(W_t, pd.Series):
-        q_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        q_arr = W_t
+
+    _W = np.asarray(W_t, dtype=np.float64)
+    if _W.ndim == 0 or len(_W) == 1:
+        w_arr = np.full(n, float(_W.item() if _W.ndim == 0 else _W[0]))
+    elif len(_W) != n:
+        w_arr = np.full(n, float(_W[-1]) if len(_W) > 0 else float(cfg.get("default_lookback", 0.0)))
     else:
-        q_arr = np.full(n, float(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        gamma_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        gamma_arr = epsilon_t
+        w_arr = _W
+
+    _eps = np.asarray(epsilon_t, dtype=np.float64)
+    if _eps.ndim == 0 or len(_eps) == 1:
+        eps_arr = np.full(n, float(_eps.item() if _eps.ndim == 0 else _eps[0]))
+    elif len(_eps) != n:
+        eps_arr = np.full(n, float(_eps[-1]) if len(_eps) > 0 else float(cfg.get("default_epsilon", 0.1)))
     else:
-        gamma_arr = np.full(n, float(epsilon_t))
+        eps_arr = _eps
+
+    try:
+        returns = pd.to_numeric(df.get(returns_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
         
-    skew_arr = _compute_inventory_skew_kernel(
-        returns=returns,
-        q_arr=q_arr,
-        gamma_arr=gamma_arr,
-        vol_lookback=vol_lookback
-    )
-    
-    logger.info(f"[POINT_98] Completed HF Inventory-Skew Penalty logically properly natively explicitly cleanly optimally for {symbol}")
-    
-    return pd.Series(skew_arr, index=df.index, name="inventory_skew_penalty")
+        returns = np.ascontiguousarray(returns, dtype=np.float64)
+        q_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        gamma_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        skew_arr = _compute_inventory_skew_kernel(
+            returns=returns,
+            q_arr=q_arr,
+            gamma_arr=gamma_arr,
+            vol_lookback=vol_lookback
+        )
+        
+        result_series = pd.Series(skew_arr, index=df.index, name="inventory_skew_penalty", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if n > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if n > 0 else None,
+            "input_target": returns_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        raw_val = df[returns_col] if returns_col in df.columns else df.iloc[:, 0]
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="98",
+                raw_value=pd.Series(raw_val, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="inventory_skew_penalty", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_98] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="inventory_skew_penalty", dtype=np.float64)
+        if engine is not None:
+            raw_val = df[returns_col] if returns_col in df.columns else df.iloc[:, 0]
+            engine.apply_override(
+                point_id="98",
+                raw_value=pd.Series(raw_val, index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 98 V5 Inventory-Skew Penalty Smoke Test ===")
     np.random.seed(98)
-    n = 100
+    n = kwargs.get('n', cfg.get('n', 100))
     
     # Synthetic Market Context
     # Inventory dynamically shifting from heavily long (+100) to heavily short (-100)

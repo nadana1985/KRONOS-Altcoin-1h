@@ -35,7 +35,7 @@ from datetime import datetime
 from typing import List, Dict, Tuple, Optional
 
 # ===== CONFIG =====
-DRY_RUN: bool = True  # SAFE DEFAULT
+DRY_RUN: bool = False  # Set to True for dry-run
 
 _DEFAULT_OVERRIDES_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -72,10 +72,23 @@ DEFAULT_CONFIG_RE = re.compile(r'_DEFAULT_CONFIG')
 
 # ===== FIX LOGIC =====
 
+def _engine_is_func_param(content: str) -> bool:
+    """Check if `engine` is already a named function parameter (not from kwargs)."""
+    # Look for `engine` as a named param in the function signature
+    # Patterns: `engine: Type`, `engine = default`, `engine,`
+    return bool(re.search(
+        r'def\s+compute_point_\d+_override\([^)]*\bengine\b',
+        content, re.DOTALL
+    ))
+
+
 def needs_engine_fix(content: str) -> bool:
     """Check if engine is used but not loaded from kwargs."""
     has_engine_kwargs = bool(ENGINE_KWARGS_RE.search(content))
     has_engine_usage = bool(re.search(r'\bengine\b', content))
+    # Skip if engine is already a named parameter (no kwargs injection needed)
+    if _engine_is_func_param(content):
+        return False
     return has_engine_usage and not has_engine_kwargs
 
 
@@ -134,12 +147,25 @@ def fix_engine_and_cfg(content: str, num: str) -> Tuple[str, bool]:
     Inject engine + cfg lines at the top of the function body.
     Combined to ensure correct ordering: engine first, then cfg.
     Only injects what's missing.
+    Skips engine injection if engine is already a named function parameter.
     """
     already_has_engine = bool(ENGINE_KWARGS_RE.search(content))
     already_has_cfg = bool(CFG_INIT_RE.search(content))
+    engine_is_param = _engine_is_func_param(content)
 
-    if already_has_engine and already_has_cfg:
+    if (already_has_engine or engine_is_param) and already_has_cfg:
         return content, False
+
+    if engine_is_param:
+        # engine is a named parameter - no injection needed
+        # But cfg may still need (can reference engine from param)
+        if already_has_cfg:
+            return content, False
+        body_start = get_function_body_start(content)
+        if body_start is None:
+            return content, False
+        cfg_line = f'    cfg = get_cached_point_config_with_engine_fallback("point_{num}", engine)\n'
+        return inject_lines(content, body_start, cfg_line), True
 
     body_start = get_function_body_start(content)
     if body_start is None:

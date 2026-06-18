@@ -1,0 +1,114 @@
+"""
+Point 10: Sessional Latency Bias - Systemic Timestamp Latency Truncation
+(Vectorized Implementation)
+"""
+
+from __future__ import annotations
+
+import time
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_10")
+
+
+
+
+
+def compute_systemic_timestamp_latency_truncation(
+    CT: Union[pd.Series, np.ndarray],
+    system_time_ms: Optional[float] = None,
+    tau_measured_latency: float = None
+) -> pd.Series:
+    """
+    Computes a high-speed boolean mask array filter for data settlement.
+    """
+    is_series = isinstance(CT, pd.Series)
+    index = CT.index if is_series else None
+    
+    CT_arr = np.asarray(CT, dtype=np.int64)
+    
+    if system_time_ms is None:
+        system_time_ms = time.time() * 1000.0
+        
+    truncate_mask = (system_time_ms - CT_arr) >= tau_measured_latency
+    return pd.Series(truncate_mask, index=index, name="latency_truncate_mask")
+
+
+def compute_point_10_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_10", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_10] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("timestamp_col", cfg.get("timestamp_col", "timestamp")),
+        "config_snapshot": dict(cfg)
+    })
+
+    t_col = kwargs.get("timestamp_col", cfg[kwargs.get('timestamp_col_col', cfg.get('timestamp_col_col', 'timestamp_col'))])
+    tau_val = float(kwargs.get("tau_measured_latency", cfg[kwargs.get('tau_measured_latency_col', cfg.get('tau_measured_latency_col', 'tau_measured_latency'))]))
+    sys_time = kwargs.get("system_time_ms")
+
+    try:
+        if t_col not in df.columns:
+            default_t_col = cfg.get("fallback_timestamp_col", "timestamp")
+            fallback_col = default_t_col if default_t_col in df.columns else None
+            if fallback_col:
+                CT = df[fallback_col]
+            else:
+                raise ValueError(f"Required millisecond timestamp column '{t_col}' missing.")
+        else:
+            CT = df[t_col]
+            
+        result = compute_systemic_timestamp_latency_truncation(
+            CT=CT,
+            system_time_ms=sys_time,
+            tau_measured_latency=tau_val
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="10",
+                raw_value=pd.Series(CT, index=df.index, name="raw_value"),
+                override_value=result.astype(float),
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="latency_truncate_mask")
+            
+        return pd.Series(result, index=df.index, name="latency_truncate_mask")
+    except Exception as e:
+        _logger.error(f"[POINT_10] Systemic Timestamp Latency Truncation failed for {symbol}: {e}")
+        fallback_res = pd.Series(1.0, index=df.index, name="latency_truncate_mask")
+        if engine is not None:
+            engine.apply_override(
+                point_id="10",
+                raw_value=pd.Series(df[t_col] if 't_col' in locals() and t_col in df.columns else pd.Series(0.0, index=df.index, name="override_value"), index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

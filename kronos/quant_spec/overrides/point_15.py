@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Tuple, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
@@ -19,52 +20,107 @@ _logger = logging.getLogger("kronos.bias_override.point_15")
 
 
 
-def compute_skewness_weighted_asymmetric_barriers(
-    close: Union[pd.Series, np.ndarray],
-    W: int = None,
-    phi: float = None,
-    min_scale: float = None,
-    eps: float = None
-) -> Tuple[pd.Series, pd.Series]:
+@njit(cache=True)
+def _compute_point_15_kernel(
+    C: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    phi: float,
+    min_scale: float,
+) -> tuple:
     """
-    Computes rolling dynamic Skewness-Weighted Asymmetric Barriers for Risk Management.
+    JIT Kernel: Skewness-Weighted Asymmetric Barriers per bar.
+
+    For each bar t (using causal window [t-W:t-1], shift-1):
+      Pass A: Welford std (ddof=1) of log_ret -> sigma_t
+      Pass B: Two-pass Fisher-Pearson adjusted skewness of log_ret -> gamma_skew_t
+        Formula (validated vs pandas.Series.skew()):
+          adj = n / ((n-1)(n-2))
+          skew = adj * sum((x-mean)^3) / std^3
+      Pass C:
+        barrier_upper = max(phi*sigma*(1+skew), phi*sigma*min_scale)
+        barrier_lower = min(-phi*sigma*(1-skew), -phi*sigma*min_scale)
+
+    Equivalent to:
+      sigma_t = rolling(W).std(ddof=1).shift(1)
+      gamma_skew_t = rolling(W).skew().shift(1)
     """
-    is_series = isinstance(close, pd.Series)
-    index = close.index if is_series else None
-    
-    C = np.asarray(close, dtype=float)
-    N = len(C)
-    
-    if N == 0:
-        empty = pd.Series(dtype=float, index=index)
-        return empty, empty
-        
-    log_ret = np.zeros(N, dtype=float)
-    C_prev = np.maximum(C[:-1], eps)
-    C_curr = np.maximum(C[1:], eps)
-    log_ret[1:] = np.log(C_curr / C_prev)
-    
-    log_ret_s = pd.Series(log_ret)
-    
-    sigma_t = log_ret_s.rolling(window=W, min_periods=max(2, W//2)).std(ddof=1).shift(1)
-    gamma_skew_t = log_ret_s.rolling(window=W, min_periods=max(2, W//2)).skew().shift(1)
-    
-    sigma_t = sigma_t.fillna(sigma_t.mean() if len(sigma_t.dropna()) > 0 else 0.0).to_numpy()
-    gamma_skew_t = gamma_skew_t.fillna(0.0).to_numpy()
-    
-    raw_barrier_upper = phi * sigma_t * (1.0 + gamma_skew_t)
-    raw_barrier_lower = -phi * sigma_t * (1.0 - gamma_skew_t)
-    
-    Barrier_upper = np.maximum(raw_barrier_upper, phi * sigma_t * min_scale)
-    Barrier_lower = np.minimum(raw_barrier_lower, -phi * sigma_t * min_scale)
-    
-    Barrier_upper = np.nan_to_num(Barrier_upper, nan=0.0, posinf=0.0, neginf=0.0)
-    Barrier_lower = np.nan_to_num(Barrier_lower, nan=0.0, posinf=0.0, neginf=0.0)
-    
-    s_upper = pd.Series(Barrier_upper, index=index, name="barrier_upper")
-    s_lower = pd.Series(Barrier_lower, index=index, name="barrier_lower")
-    
-    return s_upper, s_lower
+    n = len(C)
+    upper = np.zeros(n, dtype=np.float64)
+    lower = np.zeros(n, dtype=np.float64)
+
+    # Pre-compute log returns
+    log_ret = np.zeros(n, dtype=np.float64)
+    for t in range(1, n):
+        eps = epsilon_t[t]
+        c_prev = C[t - 1] if C[t - 1] > eps else eps
+        c_curr = C[t]     if C[t]     > eps else eps
+        log_ret[t] = np.log(c_curr / c_prev)
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 3:
+            w = 3  # minimum for skewness to be defined
+
+        # CAUSALITY BARRIER: window [t-w, t-1]
+        start = max(0, t - w)
+        cnt   = t - start  # number of causal bars
+
+        if cnt < 2:
+            # Not enough data: emit zeros
+            upper[t] = 0.0
+            lower[t] = 0.0
+            continue
+
+        # Pass A: Welford mean + M2 + M3
+        mean = 0.0
+        c    = 0
+        for i in range(start, t):
+            c += 1
+            delta  = log_ret[i] - mean
+            mean  += delta / c
+
+        m2 = 0.0
+        m3 = 0.0
+        for i in range(start, t):
+            d   = log_ret[i] - mean
+            d2  = d * d
+            m2 += d2
+            m3 += d2 * d
+
+        # ddof=1 std
+        sigma = (m2 / (cnt - 1)) ** 0.5 if cnt > 1 else 0.0
+
+        # Pass B: Fisher-Pearson adjusted skewness
+        if cnt >= 3 and sigma > eps:
+            adj   = float(cnt) / ((cnt - 1) * (cnt - 2))
+            skew  = adj * m3 / (sigma ** 3)
+            # NaN/Inf guard
+            if skew != skew or skew > 1e6 or skew < -1e6:
+                skew = 0.0
+        else:
+            skew = 0.0
+
+        # Pass C: Asymmetric barriers
+        raw_upper =  phi * sigma * (1.0 + skew)
+        raw_lower = -phi * sigma * (1.0 - skew)
+        floor_u   =  phi * sigma * min_scale
+        floor_l   = -phi * sigma * min_scale
+
+        bu = raw_upper if raw_upper > floor_u else floor_u
+        bl = raw_lower if raw_lower < floor_l else floor_l
+
+        # NaN/Inf guard
+        if bu != bu or bu > 1e18 or bu < -1e18:
+            bu = 0.0
+        if bl != bl or bl > 1e18 or bl < -1e18:
+            bl = 0.0
+
+        upper[t] = bu
+        lower[t] = bl
+
+    return upper, lower
 
 
 def compute_point_15_override(
@@ -73,128 +129,90 @@ def compute_point_15_override(
     epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
-) -> pd.Series:
+) -> pd.DataFrame:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Accepts both:
-    1. df, W=100, phi=2.0 (standard dataframe return)
-    2. raw_barrier=0.02, df=df, symbol=symbol, engine=engine (dict-like return for scalar mining evaluation)
+    V5 Skewness-Weighted Asymmetric Barriers
+    Strictly returns a DataFrame with 'barrier_upper' and 'barrier_lower'.
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_15", engine)
     
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
-
-    if len(args) > 0 and isinstance(args[0], pd.DataFrame):
-        df_in = args[0]
-    elif df is not None:
-        df_in = df
-    elif isinstance(raw_barrier, pd.DataFrame):
-        df_in = raw_barrier
-    else:
-        df_in = None
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
-
-    r_bar = raw_barrier if not isinstance(raw_barrier, pd.DataFrame) else float(cfg["fallback_barrier"])
-    if r_bar is None:
-        r_bar = float(cfg["fallback_barrier"])
+    if df is None or not isinstance(df, pd.DataFrame) or "close" not in df.columns:
+        return pd.DataFrame(index=df.index if df is not None else None)
         
-    w_val = W if W is not None else int(cfg["W"])
-    phi_val = phi if phi is not None else float(cfg["phi"])
-    min_scale_val = float(cfg["min_scale"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        "config_snapshot": dict(cfg)
+    })
+
+    phi_val       = float(cfg.get("phi",       2.0))
+    min_scale_val = float(cfg.get("min_scale", 0.1))
+    close_col     = kwargs.get("close_col", cfg.get("close_col", "close"))
 
     try:
-        if df_in is None:
-            fallback_res = {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
-            if engine is not None:
-                return engine.apply_override(point_id="15", raw_value=float(r_bar), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-            
-        if "close" not in df_in.columns:
-            raise ValueError("DataFrame must contain a 'close' column.")
-            
-        upper, lower = compute_skewness_weighted_asymmetric_barriers(
-            close=df_in["close"],
-            W=w_val,
-            phi=phi_val,
-            min_scale=min_scale_val,
-            eps=eps
-        )
-        
-        close_s = pd.Series(np.asarray(df_in["close"], dtype=float))
-        log_ret_s = np.zeros(len(close_s))
-        if len(close_s) > 1:
-            log_ret_s[1:] = np.log(close_s.values[1:] / np.maximum(close_s.values[:-1], eps))
-        skew_series = pd.Series(log_ret_s).rolling(window=w_val, min_periods=max(2, w_val//2)).skew().fillna(0.0)
-        skew_val = float(skew_series.iloc[-1]) if len(skew_series) > 0 else 0.0
+        if close_col not in df.columns:
+            return pd.DataFrame(index=df.index)
 
-        is_scalar_style = raw_barrier is not None and not isinstance(raw_barrier, pd.DataFrame)
-        
-        if is_scalar_style:
-            u_val = float(upper.iloc[-1]) if len(upper) > 0 else float(r_bar)
-            l_val = float(lower.iloc[-1]) if len(lower) > 0 else -float(r_bar)
-            
-            if engine is not None:
-                u_val = float(engine.apply_override(
-                    point_id="15",
-                    raw_value=r_bar,
-                    override_value=u_val,
-                    df=df_in,
-                    symbol=symbol,
-                    diagnostics=diagnostics
-                ))
-                l_val = float(engine.apply_override(
-                    point_id="15",
-                    raw_value=-r_bar,
-                    override_value=l_val,
-                    df=df_in,
-                    symbol=symbol,
-                    diagnostics=diagnostics
-                ))
-            return {"barrier_upper": u_val, "barrier_lower": l_val, "skew": skew_val}
-            
+        # Array Extraction & Alignment
+        C_arr = np.ascontiguousarray(df[close_col].values, dtype=np.float64)
+
+        # JIT Boundary
+        upper_arr, lower_arr = _compute_point_15_kernel(
+            C_arr, w_arr, eps_arr, phi_val, min_scale_val
+        )
+
+        # Index Repackaging
+        upper = pd.Series(upper_arr, index=df.index, name="barrier_upper")
+        lower = pd.Series(lower_arr, index=df.index, name="barrier_lower")
+
+        result_df = pd.DataFrame({"barrier_upper": upper, "barrier_lower": lower}, index=df.index)
+
         if engine is not None:
-            final_u = engine.apply_override(
-                point_id="15",
-                raw_value=float(r_bar),
-                override_value=float(upper.iloc[-1]) if len(upper) > 0 else float(r_bar),
-                df=df_in,
+            engine_res_u = engine.apply_override(
+                point_id="15_u",
+                raw_value=pd.Series(0.02, index=df.index, name="override_value"),
+                override_value=upper,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            final_l = engine.apply_override(
-                point_id="15",
-                raw_value=-float(r_bar),
-                override_value=float(lower.iloc[-1]) if len(lower) > 0 else -float(r_bar),
-                df=df_in,
+            engine_res_l = engine.apply_override(
+                point_id="15_l",
+                raw_value=pd.Series(-0.02, index=df.index, name="override_value"),
+                override_value=lower,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
             return pd.DataFrame({
-                "barrier_upper": pd.Series(np.full(len(df_in), final_u, dtype=float), index=df_in.index),
-                "barrier_lower": pd.Series(np.full(len(df_in), final_l, dtype=float), index=df_in.index)
-            }, index=df_in.index)
-            
-        return {"override": pd.DataFrame({
-            "barrier_upper": upper,
-            "barrier_lower": lower
-        }, index=df_in.index), "diagnostics": diagnostics}
+                "barrier_upper": pd.Series(engine_res_u, index=df.index, name="override_value"),
+                "barrier_lower": pd.Series(engine_res_l, index=df.index, name="override_value")
+            })
+
+        return result_df
         
     except Exception as e:
         _logger.error(f"[POINT_15] Asymmetric Barrier calculation failed for {symbol}: {e}")
-        fallback_res = {"barrier_upper": float(r_bar), "barrier_lower": -float(r_bar)}
+        fallback_df = pd.DataFrame({
+            "barrier_upper": pd.Series(0.02, index=df.index, name="override_value"),
+            "barrier_lower": pd.Series(-0.02, index=df.index, name="override_value")
+        })
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="15",
-                raw_value=float(r_bar),
-                override_value=fallback_res,
-                df=df_in,
+                raw_value=pd.Series(0.02, index=df.index, name="override_value"),
+                override_value=fallback_df,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_df

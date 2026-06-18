@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_83")
 
@@ -100,81 +101,92 @@ def _info_weighted_loss_kernel(
 
 def compute_point_83_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    pred_col: str,
-    actual_col: str,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Information-Weighted Loss Training Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_83", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input multi-feature matrix dataframe.
-    W_t : int/float/array
-        Dynamic historical block sizing scaling structural entropy window array logic.
-    epsilon_t : float/array
-        Inverse-entropy target calculation stabilizer explicitly preventing 
-        singularity over zero-entropy structural error faults.
-    pred_col : str
-        Algorithm predictions iteration mapped sequence.
-    actual_col : str
-        Valid target ground truth values mapping array sequence.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series array matching 'info_weighted_loss' explicitly bound mathematically to df.index.
-    """
+    pred_col = kwargs.get("pred_col", "prediction")
+    actual_col = kwargs.get("actual_col", "actual")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or pred_col not in df.columns or actual_col not in df.columns:
-        return pd.Series(name="info_weighted_loss", dtype=float)
+        return pd.Series(name="info_weighted_loss", dtype=np.float64)
         
     n = len(df)
     
-    preds_arr = pd.to_numeric(df[pred_col], errors="coerce").fillna(0.0).values
-    actuals_arr = pd.to_numeric(df[actual_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalization Configurations
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 0.5), dtype=np.float64)
+
+    try:
+        preds_arr = pd.to_numeric(df[pred_col], errors="coerce").fillna(0.0).values
+        actuals_arr = pd.to_numeric(df[actual_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        preds_arr = np.ascontiguousarray(preds_arr, dtype=np.float64)
+        actuals_arr = np.ascontiguousarray(actuals_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Kernel Matrix
-    loss_matrix_arr = _info_weighted_loss_kernel(
-        preds=preds_arr,
-        actuals=actuals_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Sequence mapping bounds explicitly output format target logic
-    result_series = pd.Series(loss_matrix_arr, index=df.index, name="info_weighted_loss")
-    
-    logger.info(f"[POINT_83] Completed Information-Weighted Matrix loss calculations for {symbol}")
-    
-    return result_series
+        loss_matrix_arr = _info_weighted_loss_kernel(
+            preds=preds_arr,
+            actuals=actuals_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(loss_matrix_arr, index=df.index, name="info_weighted_loss", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"{pred_col}_vs_{actual_col}",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="83",
+                raw_value=pd.Series(df[pred_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="info_weighted_loss", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_83] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="info_weighted_loss", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="83",
+                raw_value=pd.Series(df[pred_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 83 V5 Information-Weighted Loss Smoke Test ===")
     
     np.random.seed(83)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Simulate valid actual asset behaviors tracking randomly securely
     actuals = np.random.normal(0, 0.01, n)

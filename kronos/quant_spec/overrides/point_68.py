@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_68")
 
@@ -109,80 +110,92 @@ def _causal_spearman_kernel(
 
 def compute_point_68_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    asset_a_col: str,
-    asset_b_col: str,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Rolling Spearman's Rank Correlation (Rho).
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_68", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Target dataframe.
-    W_t : int/float/array
-        Dynamic lookback array driver.
-    epsilon_t : float/array
-        Rank tie-breaking precision multiplier array driver.
-    asset_a_col : str
-        Primary asset column.
-    asset_b_col : str
-        Secondary asset column.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series named "spearman_rho" aligned to df.index.
-    """
+    asset_a_col = kwargs.get("asset_a_col", "asset_a")
+    asset_b_col = kwargs.get("asset_b_col", "asset_b")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or asset_a_col not in df.columns or asset_b_col not in df.columns:
-        return pd.Series(name="spearman_rho", dtype=float)
+        return pd.Series(name="spearman_rho", dtype=np.float64)
         
     n = len(df)
     
-    # Calculate returns for both assets to enforce stationarity
-    A_arr = pd.to_numeric(df[asset_a_col], errors="coerce").pct_change().fillna(0.0).values
-    B_arr = pd.to_numeric(df[asset_b_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_precision", 1e-8), dtype=np.float64)
+
+    try:
+        A_arr = pd.to_numeric(df[asset_a_col], errors="coerce").pct_change().fillna(0.0).values
+        B_arr = pd.to_numeric(df[asset_b_col], errors="coerce").pct_change().fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        A_arr = np.ascontiguousarray(A_arr, dtype=np.float64)
+        B_arr = np.ascontiguousarray(B_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute JIT Kernel
-    spearman_rho_arr = _causal_spearman_kernel(
-        A_arr=A_arr,
-        B_arr=B_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(spearman_rho_arr, index=df.index, name="spearman_rho")
-    logger.info(f"[POINT_68] Completed Spearman's Rank Correlation for {asset_a_col} vs {asset_b_col}")
-    
-    return result_series
+        spearman_rho_arr = _causal_spearman_kernel(
+            A_arr=A_arr,
+            B_arr=B_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(spearman_rho_arr, index=df.index, name="spearman_rho", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"{asset_a_col}_vs_{asset_b_col}",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="68",
+                raw_value=pd.Series(df[asset_a_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="spearman_rho", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_68] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="spearman_rho", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="68",
+                raw_value=pd.Series(df[asset_a_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 68 V5 Spearman Rho Smoke Test ===")
     
     np.random.seed(68)
-    n = 500
+    n = kwargs.get('n', cfg.get('n', 500))
     
     # Generate an underlying hidden factor x
     x = np.random.normal(0, 1, n)
@@ -215,7 +228,7 @@ if __name__ == "__main__":
     print("\n--- Tail of Spearman Rho Series ---")
     print(spearman_series.tail(10))
     
-    eval_idx = 450
+    eval_idx = kwargs.get('eval_idx', cfg.get('eval_idx', 450))
     pearson_val = pearson_corr.iloc[eval_idx]
     spearman_val = spearman_series.iloc[eval_idx]
     

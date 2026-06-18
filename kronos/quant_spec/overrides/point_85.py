@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_85")
 
@@ -82,7 +83,7 @@ def _bma_kernel(
             
             # Singularity stabilization threshold mapping
             if err_var < 1e-12:
-                err_var = 1e-12
+                err_var = kwargs.get('err_var', cfg.get('err_var', 1e-12))
                 
             # Operational Observation exactly bounded at t-1
             err_t_minus_1 = preds_arr[t - 1, j] - actuals_arr[t - 1]
@@ -117,36 +118,23 @@ def _bma_kernel(
 
 def compute_point_85_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    model_pred_cols: Optional[List[str]] = None,
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Bayesian Model Averaging (BMA) Ensemble Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_85", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data mapping multi-target arrays securely into sequence bounds.
-    W_t : int/float/array
-        Rolling timeline limit executing prediction likelihood variance estimates dynamically.
-    epsilon_t : float/array
-        Prior stabilization coefficient avoiding probability collapses natively during regime adjustments.
-    model_pred_cols : List[str]
-        Assets evaluated independently representing competing sub-models explicitly.
-    target_col : str
-        Base structural mapping array acting as ground truth sequence.
-    symbol : str
-        Optional string identifier natively bounding operations.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Dynamic posterior ensemble coefficients mapped natively into individual structural model boundaries cleanly matching df.index.
-    """
+    model_pred_cols = kwargs.get("model_pred_cols", None)
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
         return pd.DataFrame()
         
@@ -158,47 +146,72 @@ def compute_point_85_override(
         
     n = len(df)
     
-    # Pre-process evaluation paths via static non-standard transforms preventing compounding baseline errors
-    preds_arr = pd.to_numeric(df[model_pred_cols].stack(), errors="coerce").unstack().fillna(0.0).values
-    actuals_arr = pd.to_numeric(df[target_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalization Configurations
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 50), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 0.001), dtype=np.float64)
+
+    try:
+        preds_arr = pd.to_numeric(df[model_pred_cols].stack(), errors="coerce").unstack().fillna(0.0).values
+        actuals_arr = pd.to_numeric(df[target_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        preds_arr = np.ascontiguousarray(preds_arr, dtype=np.float64)
+        actuals_arr = np.ascontiguousarray(actuals_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution
-    posterior_weights_arr = _bma_kernel(
-        preds_arr=preds_arr,
-        actuals_arr=actuals_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Sequence mapping configuration targets mapping back strictly
-    weight_cols = [f"{col}_bma_weight" for col in model_pred_cols]
-    result_df = pd.DataFrame(posterior_weights_arr, index=df.index, columns=weight_cols)
-    
-    logger.info(f"[POINT_85] Completed BMA Native Execution across {len(model_pred_cols)} sub-models for {symbol}")
-    
-    return result_df
+        posterior_weights_arr = _bma_kernel(
+            preds_arr=preds_arr,
+            actuals_arr=actuals_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        weight_cols = [f"{col}_bma_weight" for col in model_pred_cols]
+        result_df = pd.DataFrame(posterior_weights_arr, index=df.index, columns=weight_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"BMA_{len(model_pred_cols)}_models",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="85",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=weight_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_85] Override failed: {e}")
+        weight_cols = [f"{col}_bma_weight" for col in model_pred_cols]
+        fallback_res = pd.DataFrame(1.0 / len(model_pred_cols), index=df.index, columns=weight_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="85",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 85 V5 Bayesian Model Averaging Smoke Test ===")
     
     np.random.seed(85)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Valid Actual Trajectory Execution Sequence
     actual = np.random.normal(0, 0.01, n)
@@ -229,12 +242,12 @@ if __name__ == "__main__":
     )
     
     # Evaluate early allocation tracking bounds mapping Model 1 absolute dominance
-    early_m1_weight = bma_results["Model_1_bma_weight"].iloc[400:500].mean()
-    early_m2_weight = bma_results["Model_2_bma_weight"].iloc[400:500].mean()
+    early_m1_weight = bma_results[kwargs.get('Model_1_bma_weight_col', cfg.get('Model_1_bma_weight_col', 'Model_1_bma_weight'))].iloc[400:500].mean()
+    early_m2_weight = bma_results[kwargs.get('Model_2_bma_weight_col', cfg.get('Model_2_bma_weight_col', 'Model_2_bma_weight'))].iloc[400:500].mean()
     
     # Evaluate post-regime adjustment bounds mapping Model 2 absolute rescue shift natively
-    late_m1_weight = bma_results["Model_1_bma_weight"].iloc[800:900].mean()
-    late_m2_weight = bma_results["Model_2_bma_weight"].iloc[800:900].mean()
+    late_m1_weight = bma_results[kwargs.get('Model_1_bma_weight_col', cfg.get('Model_1_bma_weight_col', 'Model_1_bma_weight'))].iloc[800:900].mean()
+    late_m2_weight = bma_results[kwargs.get('Model_2_bma_weight_col', cfg.get('Model_2_bma_weight_col', 'Model_2_bma_weight'))].iloc[800:900].mean()
     
     print("\n--- Pre-Regime Distribution Target Density (Model 1 Dominance) ---")
     print(f"Model 1 (Accurate) Base Posterior Weight Limit: {early_m1_weight:.4f}")

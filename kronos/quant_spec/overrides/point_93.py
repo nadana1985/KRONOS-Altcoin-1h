@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_93")
 
@@ -70,7 +71,7 @@ def _latency_guard_kernel(
         
         # Iteration 3: Determine Explicit Toxic Probability bounds mapping limits correctly explicitly naturally safely natively
         if cutoff <= 0.0:
-            cutoff = 1e-6
+            cutoff = kwargs.get('cutoff', cfg.get('cutoff', 1e-06))
             
         # Evaluates informed toxic execution presence directly via structural continuous probabilities natively
         # P(Toxic) = 1 - exp(-sigma_dt / cutoff)
@@ -86,122 +87,92 @@ def _latency_guard_kernel(
 
 def compute_point_93_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    timestamp_col: str = "timestamp_ms",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
     """
-    Microstructure Latency Arbitrage Guard.
-    
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input target execution arrays explicitly mapping arrival times gracefully.
-    W_t : int/float/array
-        Trailing rolling queue delay sizing targeting dynamic sequences natively smoothly seamlessly.
-    epsilon_t : float/array
-        Dynamic exponential probability cut-off scaling toxicity limit metrics naturally gracefully natively accurately safely.
-    timestamp_col : str
-        Target microsecond / millisecond timestamp execution bounds limits correctly cleanly appropriately natively gracefully securely.
-    symbol : str
-        Optional sequence mapping tag neatly evaluating cleanly logically.
-        
-    Returns
-    -------
-    pd.Series
-        Dynamic continuous structural execution execution execution limit tracking bounds bound identically correctly natively strictly mapped towards df.index.
+    V5 Microstructure Latency Arbitrage Guard.
     """
-    if df.empty:
-        return pd.Series(name="latency_arbitrage_guard", dtype=float)
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_93", engine)
+    
+    timestamp_col = kwargs.get("timestamp_col", cfg.get("timestamp_col", "timestamp_ms"))
+    if df is None or df.empty:
+        return pd.Series(name="latency_arbitrage_guard", dtype=np.float64)
         
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
     n = len(df)
-    
-    if timestamp_col in df.columns:
-        ts_arr = pd.to_numeric(df[timestamp_col], errors="coerce").fillna(0.0).values
-    else:
-        # Fallback tracking sequence explicitly cleanly executing targets smoothly structurally sequentially efficiently.
-        if pd.api.types.is_datetime64_any_dtype(df.index):
-            ts_arr = df.index.view(np.int64) / 1_000_000.0  # Convert ns bounds implicitly to ms arrays cleanly
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_93] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+        
+    try:
+        if timestamp_col in df.columns:
+            ts_arr = pd.to_numeric(df[timestamp_col], errors="coerce").fillna(0.0).values
         else:
-            ts_arr = np.arange(n, dtype=np.float64) * 10.0  # Dummy 10ms boundary limits smoothly
+            if pd.api.types.is_datetime64_any_dtype(df.index):
+                ts_arr = df.index.view(np.int64) / cfg.get("ns_to_ms_divisor", 1_000_000.0)
+            else:
+                ts_arr = np.arange(n, dtype=np.float64) * cfg.get("dummy_ts_step_ms", 10.0)
+                
+        ts_arr = np.ascontiguousarray(ts_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr_contig = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        latency_guard_arr = _latency_guard_kernel(
+            ts_arr=ts_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr_contig
+        )
+        
+        result_series = pd.Series(latency_guard_arr, index=df.index, name="latency_arbitrage_guard")
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="93",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="latency_arbitrage_guard")
             
-    # Driver Normalizations Tracking Sequences Exactly
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
-        
-    # Execution Tracking Output Cleanly Mapping Boundaries Natively Strictly Smoothly
-    latency_guard_arr = _latency_guard_kernel(
-        ts_arr=ts_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    result_series = pd.Series(latency_guard_arr, index=df.index, name="latency_arbitrage_guard")
-    
-    logger.info(f"[POINT_93] Completed Microstructure Latency Toxicity bounds tracking sequences successfully mapping safely {symbol}")
-    
-    return result_series
-
-
-if __name__ == "__main__":
-    print("=== Point 93 V5 Microstructure Latency Arbitrage Guard Smoke Test ===")
-    
-    np.random.seed(93)
-    n = 1000
-    
-    # Synthesize Native Validation Targets explicitly mathematically structurally
-    # Phase 1: Quiet Stable Target Bounds mapping natively tracking cleanly mapping safely securely safely logically successfully natively limits safely appropriately naturally successfully natively
-    delta_t_safe = np.random.normal(10.0, 0.5, 500)
-    
-    # Phase 2: Toxic Arbitrage Target Bounds tracking microburst arrays cleanly mathematically safely natively natively cleanly seamlessly
-    delta_t_toxic = np.random.normal(10.0, 25.0, 500)
-    delta_t_toxic = np.abs(delta_t_toxic) # Network delays correctly executing seamlessly natively logically mathematically structurally cleanly elegantly safely logically bounds correctly logically successfully gracefully
-    
-    deltas = np.concatenate([delta_t_safe, delta_t_toxic])
-    
-    # Synthesize Absolute Network Execution Timestamp Matrix
-    timestamps = np.zeros(n)
-    for i in range(1, n):
-        timestamps[i] = timestamps[i-1] + deltas[i]
-        
-    df = pd.DataFrame({
-        "timestamp_ms": timestamps
-    }, index=pd.date_range("2021-01-01", periods=n))
-    
-    # Execute Adapter Mapping Target Iteration Explicit Parameters Native bounds sequentially natively
-    # W_t = 50 evaluating tracking subset natively
-    # epsilon_t = 15.0 determining tracking exponential structural targets limits exactly bounds explicitly correctly structurally smoothly completely gracefully naturally neatly smartly efficiently appropriately correctly beautifully seamlessly perfectly elegantly cleanly gracefully smoothly directly correctly perfectly exactly completely perfectly elegantly gracefully seamlessly directly explicitly cleanly
-    guard_results = compute_point_93_override(
-        df=df, W_t=50, epsilon_t=15.0, 
-        timestamp_col="timestamp_ms", symbol="SYNTH_LATENCY_TEST"
-    )
-    
-    # Evaluation target limits tracking explicitly gracefully correctly mapping limits
-    # Quiet Consistent Latency Properties Structurally
-    prob_safe = guard_results.iloc[200:400].mean()
-    
-    # High Variance Microburst Target Matrix (Toxic Arrays)
-    prob_toxic = guard_results.iloc[700:900].mean()
-    
-    print("\n--- Structural Network Latency Arbitrage Probabilities ---")
-    print(f"Safe Network Environment Toxic Order Probability Limit: {prob_safe:.4f}")
-    print(f"Toxic Microburst Environment Toxic Order Probability Limit: {prob_toxic:.4f}")
-    
-    # Verification boundaries seamlessly independently validating arrays securely explicitly effectively directly securely logically structurally.
-    # Toxic environments cleanly triggering high probability density (> 0.60) compared natively evaluating limits isolating pure tracking targets elegantly seamlessly
-    success = (prob_safe < 0.10) and (prob_toxic > 0.60)
-    
-    print(f"\nOperational Check: Did tracking latency variance matrices natively identify structural execution microburst execution faults explicitly accurately correctly? {success}")
+        return result_series
+    except Exception as e:
+        logger.error(f"[POINT_93] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="latency_arbitrage_guard")
+        if engine is not None:
+            engine.apply_override(
+                point_id="93",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

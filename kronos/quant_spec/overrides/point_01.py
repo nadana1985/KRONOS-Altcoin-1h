@@ -13,38 +13,70 @@ from typing import Union, Optional, Dict, Any
 
 import numpy as np
 import pandas as pd
+from numba import njit
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.overrides.point_01")
 
 
-
-
-
-def compute_vectorized_quantile_veto(
-    slot_15: Union[pd.Series, np.ndarray],
-    W: int,
-    vectorized_quantile: float = None,
-) -> Union[pd.Series, np.ndarray]:
+@njit(cache=True)
+def _compute_point_01_kernel(
+    arr: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    vectorized_quantile: float
+) -> np.ndarray:
     """
-    Computes a boolean veto mask for slot_15 values based on a rolling empirical quantile.
+    JIT Kernel for computing a boolean veto mask based on a rolling empirical quantile.
     """
-    arr = np.asarray(slot_15, dtype=float)
     n = len(arr)
-    veto_mask = np.ones(n, dtype=bool)
+    veto_mask = np.ones(n, dtype=np.bool_)
     
-    if n > W:
-        windows = np.lib.stride_tricks.sliding_window_view(arr, window_shape=W)
-        quantiles = np.nanquantile(windows, vectorized_quantile, axis=1)
-        T_t = quantiles[:-1]
-        current_obs = arr[W:]
-        veto_condition = (current_obs < T_t)
-        invalid_context = np.isnan(T_t)
-        veto_mask[W:] = veto_condition | invalid_context
+    for t in range(1, n):
+        w = int(W_t[t])
         
-    if isinstance(slot_15, pd.Series):
-        return pd.Series(veto_mask, index=slot_15.index, name="veto_mask")
+        # CAUSALITY BARRIER: Only use historical data strictly up to t-1
+        if w < 2 or t < w:
+            continue
+            
+        start_idx = t - w
+        window = arr[start_idx:t]
+        
+        # Manual nanquantile calculation
+        valid_count = 0
+        for i in range(w):
+            if not np.isnan(window[i]):
+                valid_count += 1
+                
+        if valid_count == 0:
+            veto_mask[t] = True
+            continue
+            
+        valid_vals = np.zeros(valid_count, dtype=np.float64)
+        idx = 0
+        for i in range(w):
+            if not np.isnan(window[i]):
+                valid_vals[idx] = window[i]
+                idx += 1
+                
+        valid_vals.sort()
+        
+        pos = (valid_count - 1) * vectorized_quantile
+        lower_idx = int(np.floor(pos))
+        upper_idx = int(np.ceil(pos))
+        fraction = pos - lower_idx
+        
+        if lower_idx == upper_idx:
+            q = valid_vals[lower_idx]
+        else:
+            q = valid_vals[lower_idx] + (valid_vals[upper_idx] - valid_vals[lower_idx]) * fraction
+            
+        if np.isnan(q) or arr[t] < q:
+            veto_mask[t] = True
+        else:
+            veto_mask[t] = False
+            
     return veto_mask
 
 
@@ -56,112 +88,77 @@ def compute_point_01_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Unified entry point routing to either vectorized series veto or legacy scalar veto.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    Unified entry point routing to vectorized series veto.
+    V5 Contract: STRICT Series Return, Numba JIT Isolation.
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_01", engine)
     
-    # Check if we are running in vectorized or scalar mode
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        is_scalar_call = False
-        val = 0.0
-    else:
-        df_in = df
-        # If raw_value is pd.Series or np.ndarray (excluding DataFrame), treat as vectorized
-        if isinstance(raw_value, (pd.Series, np.ndarray)):
-            is_scalar_call = False
-            val = 0.0
-        else:
-            is_scalar_call = True
-            # Handle possible names passed via kwargs or raw_value
-            if raw_value is not None:
-                val = float(raw_value)
-            elif "current_slot15" in kwargs:
-                val = float(kwargs["current_slot15"])
-            elif "slot_15" in kwargs:
-                val = float(kwargs["slot_15"])
-            else:
-                val = 0.0
-
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_01] df must be a valid DataFrame for {symbol}")
+        
+    slot_15_data = kwargs.get("slot_15")
+    if slot_15_data is None and "slot_15" in df.columns:
+        slot_15_data = df[kwargs.get('slot_15_col', cfg.get('slot_15_col', 'slot_15'))]
+        
+    if slot_15_data is None:
+        raise ValueError("Missing 'slot_15' data for Point 01 calculation.")
+        
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+    
+    vectorized_quantile = float(cfg.get("vectorized_quantile", 0.95))
+    
     try:
-        if is_scalar_call:
-            # Legacy/scalar logic
-            try:
-                from kronos.quant_spec.bias_override_engine import OVERRIDES_ENABLED
-                if not OVERRIDES_ENABLED:
-                    result = val
-                else:
-                    lb = kwargs.get("lookback", int(cfg["lookback"]))
-                    quantile = float(cfg["quantile"])
-                    min_periods = int(cfg["min_periods"])
-                    fallback_pass = bool(cfg["fallback_pass_through"])
-
-                    if df_in is None:
-                        result = val if fallback_pass else 0.0
-                    else:
-                        close = pd.to_numeric(df_in["close"], errors="coerce").dropna()
-                        if len(close) < min_periods:
-                            result = val if fallback_pass else 0.0
-                        else:
-                            recent = close.iloc[-lb:] if len(close) > lb else close
-                            log_rets = np.abs(np.log(recent / recent.shift(1)).dropna().values)
-
-                            if len(log_rets) < min_periods:
-                                result = val if fallback_pass else 0.0
-                            else:
-                                rolling_q = float(np.quantile(log_rets, quantile))
-                                if val < rolling_q:
-                                    result = 0.0
-                                else:
-                                    result = val
-            except Exception as exc:
-                logger.warning("[P01] Error computing quantile veto for %s: %s", symbol, exc)
-                result = val
-                
-            raw_val = val
-        else:
-            # Vectorized array/series mode
-            slot_15_data = raw_value if isinstance(raw_value, (pd.Series, np.ndarray)) else kwargs.get("slot_15")
-            if slot_15_data is None:
-                raise ValueError("Missing slot_15 series/array for vectorized Point 01 calculation.")
-            
-            window = kwargs.get("W", kwargs.get("lookback"))
-            if window is None:
-                window = int(cfg["lookback"])
-            
-            vectorized_quantile = float(cfg["vectorized_quantile"])
-            result = compute_vectorized_quantile_veto(slot_15_data, window, vectorized_quantile=vectorized_quantile)
-            raw_val = slot_15_data
-
-        diagnostics = {"status": "applied", "config_used": dict(cfg)}
+        # Array Extraction & Alignment
+        slot_15_arr = np.ascontiguousarray(slot_15_data.values if isinstance(slot_15_data, pd.Series) else slot_15_data, dtype=np.float64)
+        
+        # JIT Boundary
+        result_mask = _compute_point_01_kernel(
+            slot_15_arr, 
+            w_arr, 
+            eps_arr, 
+            vectorized_quantile
+        )
+        
+        # Index Repackaging
+        result_series = pd.Series(result_mask, index=df.index, name="veto_mask")
+        
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+            "config_snapshot": dict(cfg)
+        })
+        
         if engine is not None:
-            return engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="01",
-                raw_value=raw_val,
-                override_value=result,
-                df=df_in,
+                raw_value=pd.Series(slot_15_data, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-        return {"override": result, "diagnostics": diagnostics}
-
+            return pd.Series(engine_res, index=df.index, name="veto_mask")
+            
+        return result_series
+        
     except Exception as e:
         logger.error(f"[POINT_01] Override failed: {e}")
-        fallback_val = val if is_scalar_call else np.array([])
+        fallback_val = pd.Series(0.0, index=df.index, name="veto_mask")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="01",
-                raw_value=fallback_val,
+                raw_value=pd.Series(slot_15_data, index=df.index, name="raw_value"),
                 override_value=fallback_val,
-                df=df_in,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_val, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_val
+

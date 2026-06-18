@@ -1,0 +1,2611 @@
+{
+  "01": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "[POINT_01] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "slot_15",
+      "status",
+      "applied",
+      "veto_mask",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "Missing 'slot_15' data for Point 01 calculation.",
+      "\n    Unified entry point routing to vectorized series veto.\n    V5 Contract: STRICT Series Return.\n    "
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "02": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 7,
+    "PriorsList": [
+      "\n    Standardized entrypoint routing to Dynamic Volatility-Scaled Lookback calculations.\n    \n    V5 Sovereign Contract:\n    - W_t and epsilon_t are mandatory for forward compatibility.\n    - Operates strictly on DataFrames (vectorized).\n    - Always returns a pd.Series to maintain a consistent downstream contract.\n    ",
+      "dynamic_window",
+      "[POINT_02] df must be a valid DataFrame for ",
+      "[POINT_02] W_t and epsilon_t are mandatory for ",
+      "[POINT_02] 'close' column missing in df for ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "7 Hardcoded Priors"
+    ]
+  },
+  "03": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 7,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "W_t_tail",
+      "status",
+      "applied",
+      "\n    Standardized entrypoint routing to SVD Bottleneck compression.\n    V5 Contract: STRICT DataFrame Return.\n    ",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "7 Hardcoded Priors"
+    ]
+  },
+  "04": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "[POINT_04] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "warmup_rank",
+      "rank_transform",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "05": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      "Volume column '",
+      "' missing from DataFrame.",
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "dynamic_window",
+      "fallback_window",
+      "volume",
+      "status",
+      "applied",
+      "[POINT_05] df must be a valid DataFrame for ",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "06": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 19,
+    "PriorsList": [
+      "[POINT_06] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "amihud_decay_weight",
+      "open",
+      "volume",
+      "\n    V5 Continuous Amihud Decay Adjuster\n    ",
+      "status",
+      "Missing required OHLCV columns.",
+      "applied",
+      "W_t_tail",
+      "quote_asset_volume",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "19 Hardcoded Priors"
+    ]
+  },
+  "07": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      "Target columns must be specified for Point 07.",
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "Missing feature columns for Point 07: ",
+      "[POINT_07] df must be a valid DataFrame for ",
+      "evolved_gp_feature",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "ridge_penalty"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "08": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "[POINT_08] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "adaptive_window",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "DataFrame must contain a 'close' column to compute spectral cycles.",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "09": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "atr_bandwidth",
+      "high",
+      "low",
+      "Missing required price columns for Point 09: ",
+      "[POINT_09] df must be a valid DataFrame for ",
+      "status",
+      "applied",
+      "fallback_bandwidth",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors"
+    ]
+  },
+  "10": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "timestamp",
+      "input_target",
+      "config_snapshot",
+      "Required millisecond timestamp column '",
+      "latency_truncate_mask",
+      "' missing.",
+      "status",
+      "applied",
+      "W_t_tail",
+      "[POINT_10] df must be a valid DataFrame for ",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "100": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "\n    V5 Microstructure Execution Urgency Multiplier Adapter.\n    ",
+      "optimal_execution_urgency_rate",
+      "[POINT_100] Shape mismatch: df(",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "11": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "'",
+      "input_target",
+      "[POINT_11] df must be a valid DataFrame for ",
+      "config_snapshot",
+      "[POINT_11] Missing required target column '",
+      "vses_smoothed_feature",
+      "volume",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "12": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "[POINT_12] df must be a valid DataFrame for ",
+      "DataFrame must contain a 'close' column to compute Volatility Z-Scores.",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "vol_z_score",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "13": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "trade_weighted_ofi",
+      "Missing required execution flow columns for Point 13: ",
+      "[POINT_13] df must be a valid DataFrame for ",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "12 Hardcoded Priors"
+    ]
+  },
+  "14": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "volume",
+      "dynamic_epsilon",
+      "status",
+      "[POINT_14] df must be a valid DataFrame for ",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "15": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 21,
+    "PriorsList": [
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      "barrier_upper",
+      "barrier_lower",
+      "\n    V5 Skewness-Weighted Asymmetric Barriers\n    Strictly returns a DataFrame with 'barrier_upper' and 'barrier_lower'.\n    ",
+      "status",
+      "applied",
+      0.02,
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "21 Hardcoded Priors"
+    ]
+  },
+  "16": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "Missing required columns for Point 16: ",
+      "[POINT_16] df must be a valid DataFrame for ",
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "kde_volume_density",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "17": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 20,
+    "PriorsList": [
+      "[POINT_17] df must be a valid DataFrame for ",
+      "epsilon",
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      "Missing required columns for Point 17: ",
+      "high",
+      "high_low_spread",
+      "corwin_schultz_spread",
+      "low",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "20 Hardcoded Priors"
+    ]
+  },
+  "18": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "volume",
+      "Required volume column '",
+      "' missing.",
+      "status",
+      "applied",
+      "W_t_tail",
+      "[POINT_18] df must be a valid DataFrame for ",
+      "epsilon_t_tail",
+      "log_volume_z_score"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "19": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 24,
+    "PriorsList": [
+      0.5,
+      ")",
+      "), W_t(",
+      "[POINT_19] Shape mismatch: df(",
+      "\n    V5 Static Wick Prominence Scaling - Rolling Non-Parametric Beta-CDF Mapping\n    ",
+      "input_target",
+      "config_snapshot",
+      "high",
+      "beta_wick_exhaustion",
+      "open",
+      "low",
+      "Missing required columns for Point 19: ",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "24 Hardcoded Priors"
+    ]
+  },
+  "20": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      "Missing required columns for Point 20: volume_col=",
+      "number_of_trades",
+      "[POINT_20] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "shannon_entropy",
+      "volume",
+      "status",
+      "applied",
+      "W_t_tail",
+      ", trade_count_col=",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "21": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "epsilon",
+      "amihud_illiquidity",
+      "input_target",
+      "config_snapshot",
+      "[POINT_21] df must be a valid DataFrame for ",
+      "open",
+      "volume",
+      "status",
+      "Missing required columns for Point 21: ",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "22": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 20,
+    "PriorsList": [
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "high",
+      "taker_buy_base_asset_volume",
+      "low",
+      "delta_absorption",
+      "volume",
+      "status",
+      "applied",
+      "W_t_tail",
+      "Missing required columns for Point 22: ",
+      "epsilon_t_tail",
+      "[POINT_22] df must be a valid DataFrame for ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "20 Hardcoded Priors"
+    ]
+  },
+  "23": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 20,
+    "PriorsList": [
+      0.5,
+      ")",
+      "\n    V5 Equal-Weighted Divergence Indices - Eigenvalue-Driven Covariance Weighting\n    ",
+      "[POINT_23] Shape mismatch: df(",
+      "), W_t(",
+      "input_target",
+      "config_snapshot",
+      "Missing required columns for Point 23: ",
+      "volume",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "eigen_divergence_weight",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "20 Hardcoded Priors"
+    ]
+  },
+  "24": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 25,
+    "PriorsList": [
+      ")",
+      "taker_buy_base_asset_volume",
+      "fractional_ofi",
+      "), epsilon_t(",
+      "epsilon_t_tail",
+      "\n    V5 Linear Order Flow Imbalance Persistence - Fractionally Differenced Order Flow Imbalance (FDOFI)\n    ",
+      "volume",
+      "[POINT_24] Shape mismatch: df(",
+      "applied",
+      "W_t_tail",
+      "Missing required OFI target column '",
+      "input_target",
+      "config_snapshot",
+      "' or prerequisites for Point 24.",
+      "), W_t(",
+      "ofi",
+      "number_of_trades",
+      "status",
+      "trade_weighted_ofi"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "25 Hardcoded Priors"
+    ]
+  },
+  "25": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 21,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "[POINT_25] Shape mismatch: df(",
+      "input_target",
+      "config_snapshot",
+      "shannon_entropy",
+      "number_of_trades",
+      "volume",
+      "Missing required target column '",
+      "status",
+      "adaptive_memory_decay",
+      "applied",
+      "\n    V5 Static S/R Memory Decay Parameters - Information-Entropy Adaptive Memory Half-Life\n    ",
+      "W_t_tail",
+      "), epsilon_t(",
+      "epsilon_t_tail",
+      "' or prerequisites for Point 25."
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "21 Hardcoded Priors"
+    ]
+  },
+  "26": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 21,
+    "PriorsList": [
+      "epsilon",
+      "input_target",
+      "config_snapshot",
+      "[POINT_26] df must be a valid DataFrame for ",
+      "high",
+      "low",
+      "Missing required columns for Point 26: ",
+      "status",
+      "applied",
+      "support",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "cauchy_proximity",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "21 Hardcoded Priors"
+    ]
+  },
+  "27": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 19,
+    "PriorsList": [
+      "epsilon",
+      "count",
+      "number_of_trades",
+      "[POINT_27] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "volume",
+      "status",
+      "applied",
+      "power_law_exponent",
+      "W_t_tail",
+      ", trade_count_col=",
+      "Missing required columns for Point 27: volume_col=",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "19 Hardcoded Priors"
+    ]
+  },
+  "28": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      2,
+      "Missing required 'close' column for Point 28",
+      "input_target",
+      "config_snapshot",
+      "\n    V5 Hurst-Adaptive Profile Lifespans\n    Strictly returns a Series.\n    ",
+      "[POINT_28] df must be a valid DataFrame for ",
+      "status",
+      "applied",
+      "W_t_tail",
+      "adaptive_profile_lifespan",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "29": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "\n    V5 Linear Trend-Exhaustion Proxies - Non-Parametric Kendall's Tau Momentum Exhaustion\n    ",
+      "kendall_tau_exhaustion",
+      "[POINT_29] Shape mismatch: df(",
+      "), W_t(",
+      ")",
+      "input_target",
+      "config_snapshot",
+      "Missing required column 'close' for Point 29.",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "30": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 19,
+    "PriorsList": [
+      "epsilon",
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      "Missing required columns for Point 30: ",
+      "volume",
+      "status",
+      "[POINT_30] df must be a valid DataFrame for ",
+      "applied",
+      "liquidity_cluster_medoid",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "19 Hardcoded Priors"
+    ]
+  },
+  "31": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "welford_z_score",
+      "Missing required target column '",
+      "status",
+      "applied",
+      "' for Point 31.",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "[POINT_31] df must be a valid DataFrame for ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "32": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "fourier_dft_signal",
+      "input_target",
+      "[POINT_32] df must be a valid DataFrame for ",
+      "config_snapshot",
+      "Missing required target column '",
+      "' for Point 32.",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "33": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "W_t_tail",
+      "' for Point 33.",
+      "Missing required target column '",
+      "continuous_sigmoid_scale",
+      "status",
+      "applied",
+      "[POINT_33] df must be a valid DataFrame for ",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "34": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "[POINT_34] df must be a valid DataFrame for ",
+      "' for Point 34.",
+      "input_target",
+      "config_snapshot",
+      "modwt_db4_trend",
+      "Missing required target column '",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "35": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "purged_cv_size",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "\n    V5 Causal Purged and Embargoed CV size adjuster.\n    "
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "36": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "structural_break_veto",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "\n    V5 OU Stochastic Bridge - Missing Data Imputation.\n    ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "37": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      "epsilon",
+      "config_snapshot",
+      "[POINT_37] df must be a valid DataFrame for ",
+      "volume",
+      "Missing required target columns for Point 37: ",
+      "status",
+      "applied",
+      "W_t_tail",
+      "input_target_x",
+      "input_target_y",
+      "distance_correlation",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "38": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "epsilon",
+      "' for Point 38.",
+      "[POINT_38] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "Missing required raw target column '",
+      "status",
+      "applied",
+      "raw_structural_variance",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "39": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "dominant_period",
+      "Missing volume column for Point 39.",
+      "volume",
+      "status",
+      "dft_dominant_cycle",
+      "applied",
+      "W_t_tail",
+      "[POINT_39] df must be a valid DataFrame for ",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "40": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "time_density_veto",
+      "Missing required column '",
+      "intra_bar_density",
+      "volume",
+      "' for Point 40.",
+      "status",
+      "applied",
+      "time_elapsed_pct",
+      "W_t_tail",
+      "density_weight",
+      "epsilon_t_tail",
+      "[POINT_40] df must be a valid DataFrame for "
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "41": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 19,
+    "PriorsList": [
+      "[POINT_41] df must be a valid DataFrame for ",
+      "config_snapshot",
+      ") for Point 41.",
+      "Missing required columns (",
+      "optimal_shift",
+      ", ",
+      "volume",
+      "status",
+      "applied",
+      "W_t_tail",
+      "input_target_x",
+      "input_target_y",
+      "dtw_optimal_shift",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "19 Hardcoded Priors"
+    ]
+  },
+  "42": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "high",
+      "high_low_spread",
+      "low",
+      "[POINT_42] df must be a valid DataFrame for ",
+      "Missing high or low series for Point 42.",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "normalized_range"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "43": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "orthogonality_score",
+      "[POINT_43] df must be a valid DataFrame for ",
+      "status",
+      "applied",
+      "W_t_tail",
+      "Missing close series data for Point 43.",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "44": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      "information_weighted_value",
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      "shannon_entropy",
+      "status",
+      "Missing close series for Point 44 returns calculation.",
+      "applied",
+      "weighted_value",
+      "W_t_tail",
+      "close_returns",
+      "epsilon_t_tail",
+      "[POINT_44] df must be a valid DataFrame for ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors"
+    ]
+  },
+  "45": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "[POINT_45] df must be a valid DataFrame for ",
+      "input_target",
+      "config_snapshot",
+      "copula_value",
+      "copula_transform",
+      "volume",
+      "status",
+      "Missing close or volume series for Point 45.",
+      "applied",
+      "W_t_tail",
+      "close_returns",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "46": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 8,
+    "PriorsList": [
+      2,
+      "input_target_features",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "8 Hardcoded Priors"
+    ]
+  },
+  "47": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      2,
+      "config_snapshot",
+      "dtw_similarity",
+      "status",
+      "applied",
+      "W_t_tail",
+      "input_target_x",
+      "input_target_y",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "48": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 23,
+    "PriorsList": [
+      "\n    V5 Localized Adaptive Hull Wavelet Trend Extractor.\n    ",
+      ")",
+      "), W_t(",
+      2.0,
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      1000.0,
+      10.0,
+      "status",
+      "[POINT_48] Shape mismatch: df(",
+      "applied",
+      "hma_wavelet",
+      "W_t_tail",
+      "), epsilon_t(",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "23 Hardcoded Priors"
+    ]
+  },
+  "49": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      2,
+      "input_target",
+      "config_snapshot",
+      "z_asym",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "50": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "copula_tail_dep",
+      2,
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "input_target_x",
+      "input_target_y",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "51": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 15,
+    "PriorsList": [
+      2,
+      "input_target",
+      "config_snapshot",
+      "garch_vol",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "15 Hardcoded Priors"
+    ]
+  },
+  "52": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "input_target",
+      "downside_semi_vol",
+      "config_snapshot",
+      "[POINT_52] Shape mismatch: df(",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "\n    V5 Downside Semi-Volatility\n    ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "53": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      "amihud_adjusted_realized_vol",
+      "input_target",
+      "config_snapshot",
+      "volume",
+      "status",
+      "quote_volume",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors"
+    ]
+  },
+  "54": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "dcc_garch_multi_asset_vol",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "55": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      "count",
+      "hf_integrated_variance_proxy",
+      "input_target",
+      "config_snapshot",
+      "volume",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors"
+    ]
+  },
+  "56": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 19,
+    "PriorsList": [
+      "[POINT_56] Shape mismatch: df(",
+      ")",
+      "), W_t(",
+      "[POINT_56] Override failed: ",
+      "beta_neutralized_residual_vol",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "\n    V5 Beta-Neutralized Residual Volatility\n    ",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "19 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "57": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 25,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "input_target",
+      "bid_ask_filtered_rs_vol",
+      "config_snapshot",
+      "high",
+      "low",
+      "open",
+      "[POINT_57] Shape mismatch: df(",
+      "[POINT_57] Override failed: ",
+      "status",
+      "\n    V5 Bid-Ask Filtered Rogers-Satchell Volatility\n    ",
+      "applied",
+      "), epsilon_t(",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "25 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "58": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "dfa_volatility_scaling",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "59": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "hurst_adaptive_memory",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "60": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "realized_kernel_jump_decomp",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "61": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "evt_gpd_tail_vol",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "62": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 9,
+    "PriorsList": [
+      "ignore",
+      "asset_cols",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "9 Hardcoded Priors"
+    ]
+  },
+  "63": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "normalized_quantile",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "64": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 26,
+    "PriorsList": [
+      "expected_shortfall",
+      ")",
+      "), W_t(",
+      "override_value",
+      "input_target",
+      "config_snapshot",
+      "[POINT_64] Shape mismatch: df(",
+      "\n    V5 Rolling VaR and Expected Shortfall\n    ",
+      "var_limit",
+      "coerce",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "26 Hardcoded Priors"
+    ]
+  },
+  "65": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "dynamic_ar_phi",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "66": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "[POINT_66] Shape mismatch: df(",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "robust_mean",
+      "\n    V5 Rolling Huber Robust Mean Estimator\n    ",
+      "status",
+      "applied",
+      "W_t_tail",
+      "), epsilon_t(",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "67": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 18,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "W_t_tail",
+      "coerce",
+      "status",
+      "applied",
+      "heteroskedastic_se",
+      "epsilon_t_tail",
+      "benchmark",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "18 Hardcoded Priors"
+    ]
+  },
+  "68": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "_vs_",
+      "input_target",
+      "config_snapshot",
+      "spearman_rho",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "69": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "input_target",
+      "config_snapshot",
+      "[POINT_69] Shape mismatch: df(",
+      "coerce",
+      "\n    V5 Rolling Fisher Skewness (Adjusted Third Moment)\n    ",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "fisher_skewness"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "70": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "excess_kurtosis",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "71": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 17,
+    "PriorsList": [
+      "dynamic_beta",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "benchmark",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "17 Hardcoded Priors"
+    ]
+  },
+  "72": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      ")",
+      "), W_t(",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "), epsilon_t(",
+      "applied",
+      "\n    V5 Rolling Hill's Tail Index Estimator\n    ",
+      "W_t_tail",
+      "[POINT_72] Shape mismatch: df(",
+      "epsilon_t_tail",
+      "hill_tail_index"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "73": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "_vs_",
+      "input_target",
+      "config_snapshot",
+      "johansen_trace_stat",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "74": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "cusum_break_signal",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "75": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 9,
+    "PriorsList": [
+      "_features",
+      "input_target",
+      "config_snapshot",
+      "_vif",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "9 Hardcoded Priors"
+    ]
+  },
+  "76": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 8,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "status",
+      "_mi_weight",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "8 Hardcoded Priors"
+    ]
+  },
+  "77": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      "_features",
+      "mahalanobis_distance",
+      "input_target",
+      "config_snapshot",
+      "SVD_",
+      "PC_",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "12 Hardcoded Priors"
+    ]
+  },
+  "78": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 22,
+    "PriorsList": [
+      "bars_held",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "ret_at_breach",
+      "epsilon_t_tail",
+      "label",
+      "close"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "22 Hardcoded Priors"
+    ]
+  },
+  "79": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      2,
+      "_splits",
+      "input_target",
+      "config_snapshot",
+      "Fold_Fallback",
+      "status",
+      "applied",
+      "CV_",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "Fold_"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "12 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "80": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "deflated_sharpe_p_value",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "81": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 8,
+    "PriorsList": [
+      "_assets",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "MST_",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "8 Hardcoded Priors"
+    ]
+  },
+  "82": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 10,
+    "PriorsList": [
+      "CS_",
+      "_assets",
+      "input_target",
+      "_lagged_cs_z",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "10 Hardcoded Priors"
+    ]
+  },
+  "83": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "info_weighted_loss",
+      "_vs_",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "84": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "_assets",
+      "mahalanobis_distance",
+      "input_target",
+      "config_snapshot",
+      "Dist_",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "85": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      "_bma_weight",
+      "input_target",
+      "config_snapshot",
+      "_models",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "BMA_"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "12 Hardcoded Priors"
+    ]
+  },
+  "86": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 10,
+    "PriorsList": [
+      "_mrmr_score",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "10 Hardcoded Priors"
+    ]
+  },
+  "87": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "loess_projection",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors"
+    ]
+  },
+  "88": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "_vs_",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "linex_loss_weights",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "89": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      0.5,
+      2,
+      "_features",
+      "input_target",
+      "config_snapshot",
+      "gmm_cluster_",
+      "_prob",
+      "status",
+      "applied",
+      "W_t_tail",
+      "GMM_",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "90": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "_dsr_upper_bound",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "_dsr_lower_bound",
+      "_dsr_median",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "91": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "dynamic_pre_trade_impact",
+      "config_snapshot",
+      "coerce",
+      "_",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors"
+    ]
+  },
+  "92": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 13,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "_",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "liquidation_mask_rate"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "13 Hardcoded Priors"
+    ]
+  },
+  "93": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 16,
+    "PriorsList": [
+      "latency_arbitrage_guard",
+      "), W_t(",
+      ")",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "\n    V5 Microstructure Latency Arbitrage Guard.\n    ",
+      "applied",
+      "), epsilon_t(",
+      "W_t_tail",
+      "[POINT_93] Shape mismatch: df(",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "16 Hardcoded Priors"
+    ]
+  },
+  "94": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "\n    V5 Adaptive Fractional Kelly Sizing Engine Adapter.\n    ",
+      "fractional_kelly_size",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "Fail",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "12 Hardcoded Priors",
+      "Missing Contiguity Wrapper",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "95": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 12,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "\n    V5 Structural Slippage Decay Modeler Adapter.\n    ",
+      "W_t_tail",
+      "slippage_decay_factor",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "Fail",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "12 Hardcoded Priors",
+      "Missing Contiguity Wrapper",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "96": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 10,
+    "PriorsList": [
+      "_assets",
+      "input_target",
+      "config_snapshot",
+      "MinVar_",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "_weight"
+    ],
+    "Contiguity": "Fail",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "10 Hardcoded Priors",
+      "Missing Contiguity Wrapper"
+    ]
+  },
+  "97": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 14,
+    "PriorsList": [
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail",
+      "queue_priority_score",
+      "LOB_Queue"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "14 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "98": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 11,
+    "PriorsList": [
+      "inventory_skew_penalty",
+      "input_target",
+      "config_snapshot",
+      "coerce",
+      "status",
+      "applied",
+      "W_t_tail",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "OK",
+    "NamedReturn": "Fail",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "Medium",
+    "Issues": [
+      "11 Hardcoded Priors",
+      "Unnamed/Missing Return"
+    ]
+  },
+  "99": {
+    "Signature": "OK",
+    "ConfigWiring": "OK",
+    "PriorsCount": 10,
+    "PriorsList": [
+      "_assets",
+      "RP_",
+      "input_target",
+      "config_snapshot",
+      "status",
+      "applied",
+      "W_t_tail",
+      "_rp_weight",
+      "epsilon_t_tail"
+    ],
+    "Contiguity": "Fail",
+    "NamedReturn": "OK",
+    "Logging": "OK",
+    "EngineIntegr": "OK",
+    "Risk": "High",
+    "Issues": [
+      "10 Hardcoded Priors",
+      "Missing Contiguity Wrapper"
+    ]
+  }
+}

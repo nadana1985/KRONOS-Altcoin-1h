@@ -1,0 +1,150 @@
+"""
+Point 24: Linear Order Flow Imbalance Persistence - Fractionally Differenced Order Flow Imbalance (FDOFI)
+(Vectorized Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_24")
+
+
+
+
+
+def compute_fractionally_differenced_ofi(
+    ofi_series: Union[pd.Series, np.ndarray],
+    d: float = None,
+    W_expansion: int = None
+) -> pd.Series:
+    """
+    Computes Fractionally Differenced Order Flow Imbalance (FDOFI) natively via matrix multiplication.
+    """
+    is_series = isinstance(ofi_series, pd.Series)
+    index = ofi_series.index if is_series else None
+    
+    OFI = np.asarray(ofi_series, dtype=float)
+    N = len(OFI)
+    
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="fractional_ofi")
+        
+    w = np.zeros(W_expansion, dtype=float)
+    w[0] = 1.0
+    for k in range(1, W_expansion):
+        w[k] = w[k - 1] * (k - 1.0 - d) / k
+        
+    safe_mean = np.mean(OFI) if N > 0 else 0.0
+    pad_OFI = np.pad(OFI, (W_expansion - 1, 0), mode='constant', constant_values=safe_mean)
+    windows = np.lib.stride_tricks.sliding_window_view(pad_OFI, window_shape=W_expansion)
+    w_reversed = w[::-1]
+    
+    FDOFI_t = np.dot(windows, w_reversed)
+    FDOFI_t = np.nan_to_num(FDOFI_t, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return pd.Series(FDOFI_t, index=index, name="fractional_ofi")
+
+
+def compute_point_24_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    V5 Linear Order Flow Imbalance Persistence - Fractionally Differenced Order Flow Imbalance (FDOFI)
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_24", engine)
+    
+    if df is None or df.empty:
+        return pd.Series(name="fractional_ofi", dtype=np.float64)
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    n = len(df)
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_24] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+        
+    w_exp = int(w_arr[-1]) if n > 0 else int(cfg.get("W_expansion", 50))
+    d_val = float(eps_arr[-1]) if n > 0 else float(cfg.get("d", 0.5))
+    col_name = cfg.get("ofi_col", "trade_weighted_ofi")
+
+    try:
+        col_to_use = col_name if col_name in df.columns else "trade_weighted_ofi"
+        if col_to_use not in df.columns:
+            col_to_use = "ofi" if "ofi" in df.columns else col_to_use
+            
+        if col_to_use not in df.columns:
+            from kronos.quant_spec.overrides.point_13 import compute_trade_intensity_weighted_imbalance
+            if "volume" in df.columns and "taker_buy_base_asset_volume" in df.columns and "number_of_trades" in df.columns:
+                ofi_series = compute_trade_intensity_weighted_imbalance(
+                    df[kwargs.get('volume_col', cfg.get('volume_col', 'volume'))], df[kwargs.get('taker_buy_base_asset_volume_col', cfg.get('taker_buy_base_asset_volume_col', 'taker_buy_base_asset_volume'))], df[kwargs.get('number_of_trades_col', cfg.get('number_of_trades_col', 'number_of_trades'))]
+                )
+            else:
+                raise ValueError(f"Missing required OFI target column '{col_name}' or prerequisites for Point 24.")
+        else:
+            ofi_series = df[col_to_use]
+            
+        result = compute_fractionally_differenced_ofi(
+            ofi_series=ofi_series,
+            d=d_val,
+            W_expansion=w_exp
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="24",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="fractional_ofi")
+            
+        return result
+    except Exception as e:
+        _logger.error(f"[POINT_24] Fractionally Differenced OFI calculation failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="fractional_ofi")
+        if engine is not None:
+            engine.apply_override(
+                point_id="24",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

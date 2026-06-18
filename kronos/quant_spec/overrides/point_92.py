@@ -16,6 +16,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_92")
 
@@ -75,79 +76,92 @@ def _liquidation_mask_kernel(
 
 def compute_point_92_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    bid_size_col: str = "bid_size",
-    ask_size_col: str = "ask_size",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Real-Time Order Book Imbalance Liquidation Masking.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_92", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input target evaluation boundary matrices cleanly evaluating directly correctly naturally.
-    W_t : int/float/array
-        Trailing rolling bound size targeting explicit Order Book depth arrays natively directly correctly securely.
-    epsilon_t : float/array
-        Execution participation ceiling threshold natively strictly mapped correctly (e.g. 0.05 targets cleanly 5% maximum scaling tracking natively).
-    bid_size_col : str
-        Bid structural volumes tracking arrays mapped properly natively dynamically.
-    ask_size_col : str
-        Ask structural volumes targeting evaluating limits sequentially efficiently accurately.
-    symbol : str
-        Optional string label mappings efficiently.
-        
-    Returns
-    -------
-    pd.Series
-        Dynamic masking vectors structurally matched tracking execution cleanly mapped strictly properly independently targeting explicitly df.index natively cleanly.
-    """
+    bid_size_col = kwargs.get("bid_size_col", "bid_size")
+    ask_size_col = kwargs.get("ask_size_col", "ask_size")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or bid_size_col not in df.columns or ask_size_col not in df.columns:
-        return pd.Series(name="liquidation_mask_rate", dtype=float)
+        return pd.Series(name="liquidation_mask_rate", dtype=np.float64)
         
     n = len(df)
     
-    bid_arr = pd.to_numeric(df[bid_size_col], errors="coerce").fillna(0.0).values
-    ask_arr = pd.to_numeric(df[ask_size_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalizations Tracking Sequences Exactly
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 10), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 0.05), dtype=np.float64)
+
+    try:
+        bid_arr = pd.to_numeric(df[bid_size_col], errors="coerce").fillna(0.0).values
+        ask_arr = pd.to_numeric(df[ask_size_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        bid_arr = np.ascontiguousarray(bid_arr, dtype=np.float64)
+        ask_arr = np.ascontiguousarray(ask_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Tracking Output Cleanly Mapping Boundaries Natively Strictly Smoothly
-    liquidation_mask_arr = _liquidation_mask_kernel(
-        bid_sz=bid_arr,
-        ask_sz=ask_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    result_series = pd.Series(liquidation_mask_arr, index=df.index, name="liquidation_mask_rate")
-    
-    logger.info(f"[POINT_92] Completed Order Book VW Skewness dynamic masking natively isolated cleanly bounds properly seamlessly exactly explicitly accurately {symbol}")
-    
-    return result_series
+        liquidation_mask_arr = _liquidation_mask_kernel(
+            bid_sz=bid_arr,
+            ask_sz=ask_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(liquidation_mask_arr, index=df.index, name="liquidation_mask_rate", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"{bid_size_col}_{ask_size_col}",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="92",
+                raw_value=pd.Series(df[bid_size_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="liquidation_mask_rate", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_92] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="liquidation_mask_rate", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="92",
+                raw_value=pd.Series(df[bid_size_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 92 V5 Dynamic Imbalance Liquidation Masking Smoke Test ===")
     
     np.random.seed(92)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Phase 1: Bid-Heavy Tracking Environment structurally mapping deep liquidity (Safe to execute natively cleanly)
     bid_sizes_safe = np.random.normal(1500, 100, 500)

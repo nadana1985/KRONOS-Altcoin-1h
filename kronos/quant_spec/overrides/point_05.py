@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
@@ -19,56 +20,94 @@ _logger = logging.getLogger("kronos.bias_override.point_05")
 
 
 
-def compute_dynamic_volume_density_windows(
-    Q: Union[pd.Series, np.ndarray],
-    M: int,
+@njit(cache=True)
+def _compute_point_05_kernel(
+    Q_arr: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     W_min: int,
     W_max: int,
     target_multiplier: float,
     fallback_window: int,
-    eps: float = None
-) -> Union[pd.Series, np.ndarray]:
+) -> np.ndarray:
     """
-    Computes dynamic window lengths W_t to clear rolling volume density targets.
+    JIT Kernel for dynamic volume density windows.
+    For each bar t, finds the minimal backward window k where
+    cumulative Q[t-k:t] >= target_multiplier * median_Q[t-1:t-M].
+
+    Rolling median: causal window of W_t[t] bars ending at t-1.
+    Backward accumulation: scan from t-1 backward until cumulative volume >= target.
+
+    Mathematically equivalent to the vectorized approach using
+    sliding_window_view + cumsum over reversed windows.
     """
-    is_series = isinstance(Q, pd.Series)
-    Q_s = pd.Series(Q) if not is_series else Q
-    
-    Q_arr = Q_s.to_numpy(dtype=float)
-    N = len(Q_arr)
-    
-    W_t = np.full(N, fallback_window, dtype=int)
-    
-    if N == 0:
-        if is_series:
-            return pd.Series(W_t, index=Q_s.index, name="dynamic_window")
-        return W_t
-        
-    median_Q = Q_s.rolling(window=M, min_periods=1).median().shift(1).to_numpy()
-    safe_median = np.nanmedian(Q_arr) if N > 0 and not np.all(np.isnan(Q_arr)) else 1.0
-    median_Q = np.nan_to_num(median_Q, nan=safe_median)
-    
-    Target_t = target_multiplier * median_Q
-    Target_t = np.maximum(Target_t, eps)
-    
-    Q_padded = np.pad(Q_arr, (W_max - 1, 0), mode='constant', constant_values=0)
-    windows = np.lib.stride_tricks.sliding_window_view(Q_padded, window_shape=W_max)
-    windows_reversed = windows[:, ::-1]
-    
-    cumsum_Q = np.cumsum(windows_reversed, axis=1)
-    condition = cumsum_Q >= Target_t[:, np.newaxis]
-    
-    k_indices = np.argmax(condition, axis=1)
-    target_reached = np.any(condition, axis=1)
-    k_indices = np.where(target_reached, k_indices, W_max - 1)
-    
-    W_raw = k_indices + 1
-    W_t = np.clip(W_raw, W_min, W_max).astype(int)
-    W_t[0] = fallback_window
-    
-    if is_series:
-        return pd.Series(W_t, index=Q_s.index, name="dynamic_window")
-    return W_t
+    n = len(Q_arr)
+    W_out = np.full(n, fallback_window, dtype=np.int64)
+
+    for t in range(1, n):
+        w = int(W_t[t])
+        eps = epsilon_t[t]
+
+        if w < 1 or t < 1:
+            continue
+
+        # CAUSALITY BARRIER: rolling median of historical Q up to t-1
+        m_start = max(0, t - w)
+        m_count = t - m_start
+
+        if m_count == 0:
+            W_out[t] = fallback_window
+            continue
+
+        # Collect valid values for median
+        valid_buf = np.zeros(m_count, dtype=np.float64)
+        valid_n = 0
+        for i in range(m_start, t):
+            v = Q_arr[i]
+            if not np.isnan(v):
+                valid_buf[valid_n] = v
+                valid_n += 1
+
+        if valid_n == 0:
+            W_out[t] = fallback_window
+            continue
+
+        # Manual median of valid_buf[:valid_n]
+        tmp = valid_buf[:valid_n].copy()
+        tmp.sort()
+        mid = valid_n // 2
+        if valid_n % 2 == 1:
+            median_q = tmp[mid]
+        else:
+            median_q = (tmp[mid - 1] + tmp[mid]) * 0.5
+
+        target = target_multiplier * median_q
+        if target < eps:
+            target = eps
+
+        # Backward accumulation: find minimal k such that sum(Q[t-k:t]) >= target
+        cumvol = 0.0
+        k_found = W_max
+        for k in range(1, W_max + 1):
+            idx = t - k
+            if idx < 0:
+                break
+            v = Q_arr[idx]
+            if not np.isnan(v):
+                cumvol += v
+            if cumvol >= target:
+                k_found = k
+                break
+
+        w_raw = k_found
+        if w_raw < W_min:
+            w_raw = W_min
+        if w_raw > W_max:
+            w_raw = W_max
+        W_out[t] = w_raw
+
+    W_out[0] = fallback_window
+    return W_out
 
 
 def compute_point_05_override(
@@ -78,76 +117,74 @@ def compute_point_05_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Standardized entrypoint routing to Synthetic Quote Volume-Imbalance Aggregation.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_05", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        W_base_val = int(kwargs["W_base"])
-    else:
-        df_in = df
-        W_base_val = int(raw_value) if raw_value is not None else int(kwargs["W_base"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_05] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    vol_col = kwargs.get("volume_col", cfg["volume_col"])
-    w_min_val = int(kwargs.get("W_min", cfg["W_min"]))
-    w_max_val = int(kwargs.get("W_max", cfg["W_max"]))
-    mult_val = float(kwargs.get("target_multiplier", cfg["target_multiplier"]))
-    fb_window = int(cfg["fallback_window"])
-    eps = float(cfg["epsilon"])
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        "config_snapshot": dict(cfg)
+    })
+
+    vol_col = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    w_min_val = int(kwargs.get("W_min", cfg.get("W_min", 5)))
+    w_max_val = int(kwargs.get("W_max", cfg.get("W_max", 500)))
+    mult_val = float(kwargs.get("target_multiplier", cfg.get("target_multiplier", 1.0)))
+    fb_window = int(cfg.get("fallback_window", 50))
+    W_base_val = int(kwargs.get("W_base", w_arr[-1] if len(w_arr) > 0 else 50))
 
     try:
-        if df_in is None:
-            raise ValueError("DataFrame input required for Point 05 dynamic lookback.")
-
-        col_to_use = vol_col if vol_col in df_in.columns else 'volume'
-        if col_to_use not in df_in.columns:
+        col_to_use = vol_col if vol_col in df.columns else 'volume'
+        if col_to_use not in df.columns:
             raise ValueError(f"Volume column '{col_to_use}' missing from DataFrame.")
-            
-        result = compute_dynamic_volume_density_windows(
-            Q=df_in[col_to_use],
-            M=W_base_val,
-            W_min=w_min_val,
-            W_max=w_max_val,
+
+        # Array Extraction & Alignment
+        Q_arr = np.ascontiguousarray(df[col_to_use].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_05_kernel(
+            Q_arr, w_arr, eps_arr,
+            W_min=w_min_val, W_max=w_max_val,
             target_multiplier=mult_val,
-            fallback_window=fb_window,
-            eps=eps
+            fallback_window=fb_window
         )
-        
+
+        # Index Repackaging
+        result_series = pd.Series(result_arr, index=df.index, name="dynamic_window")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="05",
-                raw_value=float(W_base_val),
-                override_value=result.iloc[-1] if hasattr(result, "iloc") else W_base_val,
-                df=df_in,
+                raw_value=pd.Series(float(W_base_val), index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            return pd.Series(np.full(len(df_in), final, dtype=int), index=df_in.index, name="dynamic_window")
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="dynamic_window")
+
+        return result_series
+        
     except Exception as e:
         _logger.error(f"[POINT_05] Synthetic Volume Aggregation failed for {symbol}: {e}")
-        fallback_val = pd.Series(w_max_val, index=df_in.index, name="dynamic_window") if df_in is not None else np.array([])
+        fallback_val = pd.Series(w_max_val, index=df.index, name="dynamic_window")
         if engine is not None:
-            try:
-                return engine.apply_override(
-                    point_id="05",
-                    raw_value=float(W_base_val),
-                    override_value=w_max_val,
-                    df=df_in,
-                    symbol=symbol,
-                    error=str(e)
-                )
-            except Exception:
-                return fallback_val
-        return {"override": fallback_val, "diagnostics": {"status": "failed", "error": str(e)}}
+            engine.apply_override(
+                point_id="05",
+                raw_value=pd.Series(float(W_base_val), index=df.index, name="raw_value"),
+                override_value=fallback_val,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_val

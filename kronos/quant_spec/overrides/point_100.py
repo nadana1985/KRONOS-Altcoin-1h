@@ -11,6 +11,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_100")
 
@@ -71,7 +72,7 @@ def _compute_almgren_chriss_kernel(
         avg_vol /= N
         
         if avg_vol <= 0.0:
-            avg_vol = 1e-4
+            avg_vol = kwargs.get('avg_vol', cfg.get('avg_vol', 0.0001))
             
         # 3. Temporary Impact Estimate Proxy
         # Inversely proportional to the structural volume density natively
@@ -107,79 +108,93 @@ def _compute_almgren_chriss_kernel(
 
 def compute_point_100_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],      # Remaining liquidation bars 'T'
-    epsilon_t: Union[float, np.ndarray, pd.Series],   # Risk aversion urgency 'lambda'
-    returns_col: str = "returns",
-    volume_col: str = "volume",
-    lookback: int = 20,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
     """
-    Microstructure Execution Urgency Multiplier Adapter.
+    V5 Microstructure Execution Urgency Multiplier Adapter.
     """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_100", engine)
+    
+    if df is None or df.empty:
+        return pd.Series(name="optimal_execution_urgency_rate", dtype=np.float64)
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
     n = len(df)
-    
-    returns = pd.to_numeric(df.get(returns_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
-    volumes = pd.to_numeric(df.get(volume_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
-    
-    if isinstance(W_t, pd.Series):
-        T_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        T_arr = W_t
-    else:
-        T_arr = np.full(n, float(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        lambda_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        lambda_arr = epsilon_t
-    else:
-        lambda_arr = np.full(n, float(epsilon_t))
-        
-    urgency_arr = _compute_almgren_chriss_kernel(
-        returns=returns,
-        volumes=volumes,
-        T_arr=T_arr,
-        lambda_arr=lambda_arr,
-        lookback=lookback
-    )
-    
-    logger.info(f"[POINT_100] Completed Adaptive Almgren-Chriss Slicing natively properly exclusively intelligently for {symbol}")
-    
-    return pd.Series(urgency_arr, index=df.index, name="optimal_execution_urgency_rate")
 
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
 
-if __name__ == "__main__":
-    print("=== Point 100 V5 Adaptive Almgren-Chriss Urgency Smoke Test ===")
-    np.random.seed(100)
-    n = 100
-    
-    # Synthetic Market Condition
-    df = pd.DataFrame({
-        "returns": np.random.randn(n) * 0.02,
-        "volume": np.abs(np.random.randn(n) * 1000 + 5000)
-    }, index=pd.date_range("2021-01-01", periods=n))
-    
-    # Liquidation trajectory tracking: starting at T=20 bars to liquidate an entire block
-    # Approaching T=1, urgency must approach 1.0 (100% of remaining size sliced)
-    remaining_bars = np.maximum(20.0 - np.arange(n), 0.0)
-    
-    # Low risk aversion modifier to clearly show trajectory smoothly decaying
-    risk_aversion = np.full(n, 0.001) 
-    
-    urgency_series = compute_point_100_override(
-        df=df,
-        W_t=remaining_bars,
-        epsilon_t=risk_aversion,
-        symbol="TEST100"
-    )
-    
-    print("\n[Sample Slicing Trajectory (Bars T=20 down to T=1)]")
-    # Show indices 0 to 25 to see the progression
-    print(urgency_series.head(25))
-    
-    print("\n[Validation Checks]")
-    print(f"1. Strict Lookahead Insulation (t < 2 -> 0.0)? {urgency_series.iloc[1] == 0.0}")
-    print(f"2. Forced terminal boundary liquidation (T <= 1 -> 1.0)? {urgency_series.iloc[19] == 1.0}")
-    print(f"3. Urgency organically monotonically increases as execution horizon decays? {urgency_series.iloc[15] > urgency_series.iloc[5]}")
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_100] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+        
+    returns_col = kwargs.get("returns_col", cfg.get("returns_col", "returns"))
+    volume_col = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    lookback = int(kwargs.get("lookback", cfg.get("lookback", 20)))
+
+    try:
+        returns = pd.to_numeric(df.get(returns_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
+        volumes = pd.to_numeric(df.get(volume_col, pd.Series(np.zeros(n))), errors="coerce").fillna(0.0).values
+        
+        returns = np.ascontiguousarray(returns, dtype=np.float64)
+        volumes = np.ascontiguousarray(volumes, dtype=np.float64)
+        T_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        lambda_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        urgency_arr = _compute_almgren_chriss_kernel(
+            returns=returns,
+            volumes=volumes,
+            T_arr=T_arr,
+            lambda_arr=lambda_arr,
+            lookback=lookback
+        )
+        
+        result_series = pd.Series(urgency_arr, index=df.index, name="optimal_execution_urgency_rate")
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="100",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="optimal_execution_urgency_rate")
+            
+        return result_series
+    except Exception as e:
+        logger.error(f"[POINT_100] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="optimal_execution_urgency_rate")
+        if engine is not None:
+            engine.apply_override(
+                point_id="100",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

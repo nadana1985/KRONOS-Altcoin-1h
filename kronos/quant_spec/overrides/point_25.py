@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,49 +21,77 @@ _logger = logging.getLogger("kronos.bias_override.point_25")
 
 
 
-def compute_entropy_adaptive_memory_decay(
-    entropy_series: Union[pd.Series, np.ndarray],
-    lambda_base: float = None,
-    W: int = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _compute_point_25_kernel(
+    Entropy: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    lambda_base: float,
+) -> np.ndarray:
     """
-    Computes an adaptive memory decay factor scaled strictly against order-flow entropy natively.
+    JIT Kernel: Information-Entropy Adaptive Memory Decay per bar.
+
+    For each bar t (causal window [t-W:t-1], shift-1):
+      1. rolling_min[t] = min(Entropy[start:t])   (strictly causal)
+      2. rolling_max[t] = max(Entropy[start:t])
+      3. H_norm[t] = clip((Entropy[t] - min) / (max - min + eps), 0, 1)
+      4. lambda_t  = clip(lambda_base * (1 - H_norm[t]), 0, 1)
+
+    Bar 0 fallback: global min/max of entire Entropy array.
+    Equivalent to: sliding_window_view min/max + shift(1) approach.
     """
-    is_series = isinstance(entropy_series, pd.Series)
-    index = entropy_series.index if is_series else None
-    
-    Entropy = np.asarray(entropy_series, dtype=float)
-    N = len(Entropy)
-    
-    if N == 0:
-        return pd.Series(dtype=float, index=index, name="adaptive_memory_decay")
-        
-    safe_mean = np.mean(Entropy) if N > 0 else 0.5
-    pad_Entropy = np.pad(Entropy, (W - 1, 0), mode='constant', constant_values=safe_mean)
-    windows = np.lib.stride_tricks.sliding_window_view(pad_Entropy, window_shape=W)
-    
-    min_raw = np.min(windows, axis=1)
-    max_raw = np.max(windows, axis=1)
-    
-    min_t = np.empty_like(min_raw)
-    max_t = np.empty_like(max_raw)
-    
-    min_t[0] = np.min(Entropy) if N > 0 else 0.0
-    max_t[0] = np.max(Entropy) if N > 0 else 1.0
-    
-    min_t[1:] = min_raw[:-1]
-    max_t[1:] = max_raw[:-1]
-    
-    H_norm_raw = (Entropy - min_t) / (max_t - min_t + eps)
-    H_norm_t = np.clip(H_norm_raw, 0.0, 1.0)
-    
-    lambda_t = lambda_base * (1.0 - H_norm_t)
-    
-    lambda_t = np.nan_to_num(lambda_t, nan=lambda_base, posinf=lambda_base, neginf=0.0)
-    lambda_t = np.clip(lambda_t, 0.0, 1.0)
-    
-    return pd.Series(lambda_t, index=index, name="adaptive_memory_decay")
+    n = len(Entropy)
+    out = np.empty(n, dtype=np.float64)
+
+    # Global min/max for warmup fallback (matches original)
+    g_min = Entropy[0] if n > 0 else 0.0
+    g_max = Entropy[0] if n > 0 else 1.0
+    for i in range(1, n):
+        if Entropy[i] < g_min:
+            g_min = Entropy[i]
+        if Entropy[i] > g_max:
+            g_max = Entropy[i]
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 1:
+            w = 1
+        start = max(0, t - w)
+        count = t - start  # bars [start, t-1] strictly causal
+
+        if count < 1:
+            # Warmup: use global stats
+            e_min = g_min
+            e_max = g_max
+        else:
+            e_min = Entropy[start]
+            e_max = Entropy[start]
+            for i in range(start + 1, t):
+                if Entropy[i] < e_min:
+                    e_min = Entropy[i]
+                if Entropy[i] > e_max:
+                    e_max = Entropy[i]
+
+        rng = e_max - e_min + eps
+        h_norm = (Entropy[t] - e_min) / rng
+        if h_norm < 0.0:
+            h_norm = 0.0
+        if h_norm > 1.0:
+            h_norm = 1.0
+
+        lam = lambda_base * (1.0 - h_norm)
+        # NaN guard: revert to lambda_base
+        if lam != lam or lam > 1e18 or lam < -1e18:
+            lam = lambda_base
+        if lam < 0.0:
+            lam = 0.0
+        if lam > 1.0:
+            lam = 1.0
+
+        out[t] = lam
+
+    return out
 
 
 def compute_point_25_override(
@@ -73,81 +102,90 @@ def compute_point_25_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    V5 Static S/R Memory Decay Parameters - Information-Entropy Adaptive Memory Half-Life
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_25", engine)
+    
+    if df is None or df.empty:
+        return pd.Series(name="adaptive_memory_decay", dtype=np.float64)
+        
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["lambda_base"])
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else float(kwargs["lambda_base"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
 
-    col_name = entropy_col if entropy_col is not None else cfg["entropy_col"]
-    l_base = lambda_base if lambda_base is not None else float(cfg["lambda_base"])
-    w_val = W if W is not None else int(cfg["W"])
-    eps = float(cfg["epsilon"])
+    n = len(df)
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_25] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", "shannon_entropy"),
+        "config_snapshot": dict(cfg)
+    })
+
+    col_name = cfg.get("entropy_col", "shannon_entropy")
+    l_base   = float(cfg.get("lambda_base", 0.5))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="25", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        col_to_use = col_name if col_name in df_in.columns else "shannon_entropy"
-        if col_to_use not in df_in.columns:
-            # Inline failsafe: Natively invoke Point 20 module processing safely inside the pipeline
-            from kronos.quant_spec.overrides.point_20 import compute_normalized_shannon_count_entropy
-            if "volume" in df_in.columns and "number_of_trades" in df_in.columns:
-                entropy_series = compute_normalized_shannon_count_entropy(
-                    df_in["volume"], df_in["number_of_trades"]
+        col_to_use = col_name if col_name in df.columns else "shannon_entropy"
+        if col_to_use not in df.columns:
+            # Sovereign fallback: compute entropy inline via JIT kernel from point_20
+            _logger.warning(f"[POINT_25] '{col_to_use}' not precomputed. Computing Shannon entropy inline via JIT kernel.")
+            from kronos.quant_spec.overrides.point_20 import _rolling_shannon_entropy_numba
+            if "volume" not in df.columns or "number_of_trades" not in df.columns:
+                raise ValueError(
+                    f"[POINT_25] Missing '{col_to_use}' and fallback prerequisites "
+                    "('volume', 'number_of_trades') not found in df."
                 )
-            else:
-                raise ValueError(f"Missing required target column '{col_name}' or prerequisites for Point 25.")
+            V_fb  = np.ascontiguousarray(df["volume"].values, dtype=np.float64)
+            TC_fb = np.ascontiguousarray(df["number_of_trades"].values, dtype=np.float64)
+            eps_fb = float(eps_arr[-1]) if len(eps_arr) > 0 else 1e-10
+            n_bins = int(cfg.get("n_bins", 10))
+            w_eps  = int(w_arr[-1]) if len(w_arr) > 0 else 30
+            trade_sizes = V_fb / np.maximum(TC_fb, eps_fb)
+            trade_sizes = np.nan_to_num(trade_sizes, nan=0.0, posinf=0.0, neginf=0.0)
+            trade_sizes = np.ascontiguousarray(trade_sizes, dtype=np.float64)
+            ent_arr = _rolling_shannon_entropy_numba(trade_sizes, w_eps, n_bins)
+            entropy_arr = np.ascontiguousarray(
+                np.clip(np.nan_to_num(ent_arr, nan=0.0, posinf=0.0, neginf=0.0), 0.0, 1.0),
+                dtype=np.float64
+            )
         else:
-            entropy_series = df_in[col_to_use]
-            
-        result = compute_entropy_adaptive_memory_decay(
-            entropy_series=entropy_series,
-            lambda_base=l_base,
-            W=w_val,
-            eps=eps
-        )
-        
+            entropy_arr = np.ascontiguousarray(df[col_to_use].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_25_kernel(entropy_arr, w_arr, eps_arr, l_base)
+
+        # Index Repackaging
+        result = pd.Series(result_arr, index=df.index, name="adaptive_memory_decay")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="25",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(l_base, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="adaptive_memory_decay")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="adaptive_memory_decay")
+
+        return pd.Series(result, index=df.index, name="adaptive_memory_decay")
     except Exception as e:
         _logger.error(f"[POINT_25] Adaptive Entropy Memory Decay failed for {symbol}: {e}")
-        fallback_res = pd.Series(l_base, index=df_in.index, name="adaptive_memory_decay") if df_in is not None else np.array([])
+        fallback_res = pd.Series(l_base, index=df.index, name="adaptive_memory_decay")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="25",
-                raw_value=float(raw_val),
-                override_value=l_base,
-                df=df_in,
+                raw_value=pd.Series(l_base, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res

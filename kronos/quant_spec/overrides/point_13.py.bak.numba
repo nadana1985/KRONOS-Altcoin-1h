@@ -1,0 +1,146 @@
+"""
+Point 13: Fixed Order Flow Proxy Splits - Trade-Intensity Weighted Imbalance (OFI)
+(Vectorized Implementation)
+
+Replaces crude symmetrical volume assumptions with a dynamic order flow intensity 
+model. Scales net aggressor imbalances synchronously to log-transformed transaction density.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_13")
+
+
+
+
+
+def compute_trade_intensity_weighted_imbalance(
+    volume: Union[pd.Series, np.ndarray],
+    taker_buy_volume: Union[pd.Series, np.ndarray],
+    trade_count: Union[pd.Series, np.ndarray],
+    W_eps: int = None,
+    eps_scale: float = None,
+    eps_min: float = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes the Trade-Intensity Weighted Imbalance (OFI) metric natively across the matrix.
+    """
+    is_series = isinstance(volume, pd.Series)
+    index = volume.index if is_series else None
+    
+    V_t = np.asarray(volume, dtype=float)
+    TBV_t = np.asarray(taker_buy_volume, dtype=float)
+    Count_t = np.asarray(trade_count, dtype=float)
+    
+    N = len(V_t)
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="trade_weighted_ofi")
+        
+    net_taker_volume = 2.0 * TBV_t - V_t
+    safe_std = np.std(Count_t) if N > 0 else 1.0
+    pad_count = np.pad(Count_t, (W_eps - 1, 0), mode='constant', constant_values=np.mean(Count_t))
+    
+    windows = np.lib.stride_tricks.sliding_window_view(pad_count, window_shape=W_eps)
+    std_count = np.std(windows, axis=1, ddof=1)
+    std_count = np.nan_to_num(std_count, nan=safe_std)
+    
+    eps_t = np.maximum(std_count * eps_scale, eps_min)
+    V_safe = np.maximum(V_t, eps)
+    density_ratio = V_safe / (Count_t + eps_t)
+    
+    OFI_t = net_taker_volume * np.log(density_ratio)
+    OFI_t = np.nan_to_num(OFI_t, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return pd.Series(OFI_t, index=index, name="trade_weighted_ofi")
+
+
+def compute_point_13_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_13", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_13] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    vol_name = kwargs.get("volume_col", cfg.get("volume_col", "volume"))
+    tb_name = kwargs.get("taker_buy_vol_col", cfg.get("taker_buy_vol_col", "taker_buy_base_asset_volume"))
+    tc_name = kwargs.get("trade_count_col", cfg.get("trade_count_col", "trade_count"))
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": tb_name,
+        "config_snapshot": dict(cfg)
+    })
+    
+    w_eps_val = int(kwargs.get("W_eps", cfg.get("W_eps", w_arr[-1] if len(w_arr) > 0 else 50)))
+    scale_val = float(kwargs.get("eps_scale", cfg[kwargs.get('eps_scale_col', cfg.get('eps_scale_col', 'eps_scale'))]))
+    min_val = float(kwargs.get("eps_min", cfg[kwargs.get('eps_min_col', cfg.get('eps_min_col', 'eps_min'))]))
+    eps = float(cfg[kwargs.get('epsilon_col', cfg.get('epsilon_col', 'epsilon'))])
+
+    # TODO: Migrate W_eps logic to natively use W_t dynamic array directly in sliding windows.
+
+    try:
+        req_cols = [vol_name, tb_name, tc_name]
+        missing = [c for c in req_cols if c not in df.columns]
+        
+        if missing:
+            raise ValueError(f"Missing required execution flow columns for Point 13: {missing}")
+            
+        result = compute_trade_intensity_weighted_imbalance(
+            volume=df[vol_name],
+            taker_buy_volume=df[tb_name],
+            trade_count=df[tc_name],
+            W_eps=w_eps_val,
+            eps_scale=scale_val,
+            eps_min=min_val,
+            eps=eps
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="13",
+                raw_value=pd.Series(df[tb_name], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="trade_weighted_ofi")
+            
+        return pd.Series(result, index=df.index, name="trade_weighted_ofi")
+        
+    except Exception as e:
+        _logger.error(f"[POINT_13] Trade-Intensity Weighted Imbalance calculation failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="trade_weighted_ofi")
+        if engine is not None:
+            engine.apply_override(
+                point_id="13",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

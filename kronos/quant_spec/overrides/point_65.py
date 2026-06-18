@@ -16,6 +16,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_65")
 
@@ -84,75 +85,88 @@ def _causal_kalman_ar1_kernel(
 
 def compute_point_65_override(
     df: pd.DataFrame,
-    W_t: Union[float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Kalman-Filter Dynamic AR(1) Parameters.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_65", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input DataFrame.
-    W_t : float/array
-        Measurement noise proxy (R).
-    epsilon_t : float/array
-        Process noise scaling (Q).
-    target_col : str
-        Target measurement column.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Dynamic AR(1) tracking parameter strictly aligned to df.index.
-    """
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
-        return pd.Series(name="dynamic_ar_phi", dtype=float)
+        return pd.Series(name="dynamic_ar_phi", dtype=np.float64)
         
     n = len(df)
     
-    # The AR(1) process tracks the serial correlation of returns
-    y_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        R_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        R_arr = W_t
-    else:
-        R_arr = np.full(n, float(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_R", 0.01), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_Q", 1e-4), dtype=np.float64)
+
+    try:
+        y_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        Q_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        Q_arr = epsilon_t
-    else:
-        Q_arr = np.full(n, float(epsilon_t))
+        y_arr = np.ascontiguousarray(y_arr, dtype=np.float64)
+        R_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        Q_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute JIT Kalman Filter kernel
-    phi_arr = _causal_kalman_ar1_kernel(
-        y_arr=y_arr,
-        R_arr=R_arr,
-        Q_arr=Q_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(phi_arr, index=df.index, name="dynamic_ar_phi")
-    logger.info(f"[POINT_65] Completed Kalman AR(1) tracking for {symbol}")
-    
-    return result_series
+        phi_arr = _causal_kalman_ar1_kernel(
+            y_arr=y_arr,
+            R_arr=R_arr,
+            Q_arr=Q_arr
+        )
+        
+        result_series = pd.Series(phi_arr, index=df.index, name="dynamic_ar_phi", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="65",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="dynamic_ar_phi", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_65] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="dynamic_ar_phi", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="65",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 65 V5 Kalman AR(1) Smoke Test ===")
     
     np.random.seed(65)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Generate a synthetic AR(1) return path
     # Regime 1: phi = 0.6 (momentum)

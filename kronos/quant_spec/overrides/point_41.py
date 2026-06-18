@@ -25,9 +25,9 @@ def compute_dtw_alignment(series_a: pd.Series, series_b: pd.Series, cfg: dict) -
     Exposes DTW Metric Alignment (Point 41).
     """
     n = min(len(series_a), len(series_b))
-    min_density = kwargs["min_data_density"]
-    fallback_shift = kwargs["fallback_shift"]
-    max_shift = kwargs["max_shift"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_shift = cfg.get("fallback_shift", 0.0)
+    max_shift = cfg.get("max_shift", 5)
 
     if n < min_density:
         return {"optimal_shift": fallback_shift, "quality_proxy": 0.5}
@@ -36,6 +36,7 @@ def compute_dtw_alignment(series_a: pd.Series, series_b: pd.Series, cfg: dict) -
         shift = utils_compute_dtw_phase_shift(series_a, series_b, max_shift)
         return {"optimal_shift": int(shift), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_41] Override failed: {e}")
         _logger.debug(f"DTW Phase Shift calculation failed: {e}")
         return {"optimal_shift": fallback_shift, "quality_proxy": 0.5}
 
@@ -47,61 +48,67 @@ def compute_point_41_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_41", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_41] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_shift"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_shift"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target_x": "close",
+        "input_target_y": "volume",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        # Determine series A and B
-        if df_in is not None:
-            s_a = series_a if series_a is not None else (df_in["close"] if "close" in df_in.columns else None)
-            s_b = series_b if series_b is not None else (df_in["volume"] if "volume" in df_in.columns else None)
-        else:
-            s_a = series_a
-            s_b = series_b
-
-        if s_a is None or s_b is None:
-            raise ValueError("Missing series_a or series_b for Point 41.")
+        col_x = "close"
+        col_y = "volume"
+        
+        if col_x not in df.columns or col_y not in df.columns:
+            raise ValueError(f"Missing required columns ({col_x}, {col_y}) for Point 41.")
+            
+        s_a = df[col_x]
+        s_b = df[col_y]
 
         res_dict = compute_dtw_alignment(s_a, s_b, cfg)
-        override_val = float(res_dict["optimal_shift"])
+        override_val = float(res_dict[kwargs.get('optimal_shift_col', cfg.get('optimal_shift_col', 'optimal_shift'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="dtw_optimal_shift")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="41",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(df[col_x], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="dtw_optimal_shift")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_41] DTW Alignment failed for {symbol}: {e}")
+        fallback_shift = float(cfg.get("fallback_shift", 0.0))
+        fallback_res = pd.Series(fallback_shift, index=df.index, name="dtw_optimal_shift")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="41",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_shift, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

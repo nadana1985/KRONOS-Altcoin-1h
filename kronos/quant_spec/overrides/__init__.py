@@ -30,7 +30,7 @@ Shared utilities live in .utils (many volatility estimators added for this batch
 """
 
 from .point_01 import compute_point_01_override  # noqa: F401
-from .point_02 import get_volatility_scaled_window, compute_point_02_override  # noqa: F401
+from .point_02 import compute_point_02_override  # noqa: F401
 from .point_04 import compute_point_04_override  # noqa: F401
 from .point_08 import compute_point_08_override  # noqa: F401
 from .point_09 import compute_point_09_override  # noqa: F401

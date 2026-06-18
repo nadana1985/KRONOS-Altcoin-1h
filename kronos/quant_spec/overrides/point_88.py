@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_88")
 
@@ -66,7 +67,7 @@ def _asymmetric_linex_kernel(
             # Restrict catastrophic exponential explosions securely mapping cleanly mathematically
             exp_val = a_val * e
             if exp_val > 50.0:
-                exp_val = 50.0
+                exp_val = kwargs.get('exp_val', cfg.get('exp_val', 50.0))
             elif exp_val < -50.0:
                 exp_val = -50.0
                 
@@ -82,79 +83,92 @@ def _asymmetric_linex_kernel(
 
 def compute_point_88_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    pred_col: str,
-    actual_col: str,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Asymmetric Linex Loss Function Matrix.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_88", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data mapping structured predictions natively evaluating bounds correctly.
-    W_t : int/float/array
-        Rolling tracking limit executing baseline evaluation bounds securely.
-    epsilon_t : float/array
-        Dynamic target mapping isolating exact directional constraint scale limits (Parameter 'a').
-    pred_col : str
-        Algorithm predictions bounds mapped seamlessly natively.
-    actual_col : str
-        Ground truth evaluations mapped continuously sequentially securely.
-    symbol : str
-        Optional string identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Dynamic operational objective boundaries natively matching df.index strictly via 'linex_loss_weights'.
-    """
+    pred_col = kwargs.get("pred_col", "prediction")
+    actual_col = kwargs.get("actual_col", "actual")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or pred_col not in df.columns or actual_col not in df.columns:
-        return pd.Series(name="linex_loss_weights", dtype=float)
+        return pd.Series(name="linex_loss_weights", dtype=np.float64)
         
     n = len(df)
     
-    preds_arr = pd.to_numeric(df[pred_col], errors="coerce").fillna(0.0).values
-    actuals_arr = pd.to_numeric(df[actual_col], errors="coerce").fillna(0.0).values
-    
-    # Driver Normalization Configurations Tracking Sequence Explicitly
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1.0), dtype=np.float64)
+
+    try:
+        preds_arr = pd.to_numeric(df[pred_col], errors="coerce").fillna(0.0).values
+        actuals_arr = pd.to_numeric(df[actual_col], errors="coerce").fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        preds_arr = np.ascontiguousarray(preds_arr, dtype=np.float64)
+        actuals_arr = np.ascontiguousarray(actuals_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Tracking Output Explicit Boundary Parameter
-    linex_loss_arr = _asymmetric_linex_kernel(
-        preds=preds_arr,
-        actuals=actuals_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    result_series = pd.Series(linex_loss_arr, index=df.index, name="linex_loss_weights")
-    
-    logger.info(f"[POINT_88] Completed Linex Asymmetric Error Penalty Tracking execution securely mapping parameters natively for {symbol}")
-    
-    return result_series
+        linex_loss_arr = _asymmetric_linex_kernel(
+            preds=preds_arr,
+            actuals=actuals_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(linex_loss_arr, index=df.index, name="linex_loss_weights", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"{pred_col}_vs_{actual_col}",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="88",
+                raw_value=pd.Series(df[pred_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="linex_loss_weights", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_88] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="linex_loss_weights", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="88",
+                raw_value=pd.Series(df[pred_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 88 V5 Linex Asymmetric Loss Tracker Smoke Test ===")
     
     np.random.seed(88)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Target Ground Truth Mapping
     actual = np.zeros(n)

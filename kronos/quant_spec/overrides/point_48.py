@@ -9,6 +9,10 @@ import numba
 import numpy as np
 import pandas as pd
 
+from typing import Any
+
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
 _logger = logging.getLogger("kronos.bias_override.point_48")
 
 # Sovereign Compromise: Config dictionary strictly for test-harness discoverability
@@ -44,22 +48,21 @@ def compute_dynamic_hma(prices: np.ndarray, w_hull: np.ndarray) -> np.ndarray:
 
     # Pre-calculate intermediate WMA difference series
     for t in range(N):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
         w = w_hull[t]
         w_half = max(1, int(w // 2))
 
+        prices = np.ascontiguousarray(prices, dtype=np.float64)
         wma_half = single_wma(prices, t, w_half)
+        prices = np.ascontiguousarray(prices, dtype=np.float64)
         wma_full = single_wma(prices, t, w)
 
         temp[t] = 2.0 * wma_half - wma_full
 
     # Final WMA smooth on intermediate temp series using sqrt(lookback)
     for t in range(N):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
         w = w_hull[t]
         w_sqrt = max(1, int(np.round(np.sqrt(w))))
+        temp = np.ascontiguousarray(temp, dtype=np.float64)
         hma[t] = single_wma(temp, t, w_sqrt)
 
     return hma
@@ -73,45 +76,79 @@ def compute_point_48_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-
-    UPSTREAM DOCUMENTATION NOTE:
-    This module has a hard dependency on the dominant wavelength series Lambda_t computed in Point 08.
+    V5 Localized Adaptive Hull Wavelet Trend Extractor.
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
-
-    N = len(df)
-
-    # 1. Transport boundary checking & alignment
-    lambda_t = lambda_t_series.reindex(df.index).values
-    prices = df[target_col].values.astype(float)
-
-    # Derive fallbacks from dynamic inputs to maintain sovereignty
-    med_lambda = float(np.nanmedian(W_t)) if len(W_t) > 0 and not np.all(np.isnan(W_t)) else max(2.0, float(N) * 0.1)
-    if len(lambda_t) > 0 and not np.all(np.isnan(lambda_t)):
-        med_lambda = float(np.nanmedian(lambda_t))
-
-    lambda_t = np.nan_to_num(lambda_t, nan=med_lambda)
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_48", engine)
     
-    # Clip to upstream W_t bounds implicitly
-    min_w = float(np.nanmin(W_t)) if len(W_t) > 0 else 2.0
-    max_w = float(np.nanmax(W_t)) if len(W_t) > 0 else 1000.0
-    lambda_t = np.clip(lambda_t, min_w, max_w)
+    if df is None or df.empty or "close" not in df.columns:
+        return pd.Series(dtype=np.float64, name="hma_wavelet")
 
+    _W_t_arr = np.asarray(W_t)
+
+    _eps_arr = np.asarray(epsilon_t)
+
+    diagnostics = {"status": "applied"}
+
+    diagnostics.update({
+
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+
+        "config_snapshot": dict(cfg)
+
+    })
+
+    n = len(df)
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_48] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+
+    lambda_t_series = kwargs.get("lambda_t_series", None)
+    if lambda_t_series is not None:
+        lambda_t = lambda_t_series.reindex(df.index).fillna(pd.Series(w_arr, index=df.index, name="override_value")).values
+    else:
+        lambda_t = w_arr.copy()
+
+    prices = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].values.astype(float)
     prices = np.nan_to_num(prices, nan=0.0)
 
-    # 2. Compute Hull window: W_hull,t = max(2, round(Lambda_t / 2.0))
+    lambda_t = np.nan_to_num(lambda_t, nan=10.0)
+    lambda_t = np.clip(lambda_t, 2.0, 1000.0)
+
+    # TODO(V5-Core-Migration): Update w_hull dynamic typing during Phase 2.
     w_hull = np.maximum(2, np.round(lambda_t / 2.0)).astype(np.int32)
 
-    # 3. Compute HMA using the JIT C-backend layer
-    hma_vals = compute_dynamic_hma(prices, w_hull)
-
-    # 4. Transport Boundary: cast raw NumPy array back to pd.Series strictly aligned to df.index
-    return pd.Series(hma_vals, index=df.index, name="hma_wavelet")
+    prices = np.ascontiguousarray(prices, dtype=np.float64)
+    w_hull = np.ascontiguousarray(w_hull, dtype=np.float64)
+    
+    try:
+        hma_vals = compute_dynamic_hma(prices, w_hull)
+        out_series = pd.Series(hma_vals, index=df.index, name="hma_wavelet")
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="48",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=out_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="hma_wavelet")
+            
+        return out_series
+    except Exception as e:
+        _logger.error(f"[POINT_48] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="hma_wavelet")
+        if engine is not None:
+            engine.apply_override(point_id="48", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=fallback_res, df=df, symbol=symbol, error=str(e))
+        return fallback_res

@@ -25,9 +25,9 @@ def compute_copula_transform(returns: pd.Series, volume: pd.Series, cfg: dict) -
     Exposes Asymmetric Copula-Based Dependent Transforms (Point 45).
     """
     n = min(len(returns), len(volume))
-    min_density = kwargs["min_data_density"]
-    fallback_copula = kwargs["fallback_copula"]
-    window = kwargs["window"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_copula = cfg.get("fallback_copula", 0.5)
+    window = cfg.get("window", 20)
 
     if n < min_density:
         return {"copula_value": fallback_copula, "quality_proxy": 0.5}
@@ -36,6 +36,7 @@ def compute_copula_transform(returns: pd.Series, volume: pd.Series, cfg: dict) -
         val = utils_compute_gumbel_copula_transform(returns, volume, window)
         return {"copula_value": float(val), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_45] Override failed: {e}")
         _logger.debug(f"Copula transform calculation failed: {e}")
         return {"copula_value": fallback_copula, "quality_proxy": 0.5}
 
@@ -47,60 +48,63 @@ def compute_point_45_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_45", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_45] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_copula"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_copula"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "close_returns",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is not None:
-            rets = returns if returns is not None else (df_in["close"].pct_change() if "close" in df_in.columns else None)
-            vol = volume if volume is not None else (df_in["volume"] if "volume" in df_in.columns else None)
-        else:
-            rets = returns
-            vol = volume
-
-        if rets is None or vol is None:
-            raise ValueError("Missing returns or volume series for Point 45.")
+        if "close" not in df.columns or "volume" not in df.columns:
+            raise ValueError("Missing close or volume series for Point 45.")
+            
+        rets = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].pct_change().fillna(0.0)
+        vol = df[kwargs.get('volume_col', cfg.get('volume_col', 'volume'))]
 
         res_dict = compute_copula_transform(rets, vol, cfg)
-        override_val = float(res_dict["copula_value"])
+        override_val = float(res_dict[kwargs.get('copula_value_col', cfg.get('copula_value_col', 'copula_value'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="copula_transform")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="45",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(rets, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="copula_transform")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_45] Copula Transform failed for {symbol}: {e}")
+        fallback_copula = float(cfg.get("fallback_copula", 0.5))
+        fallback_res = pd.Series(fallback_copula, index=df.index, name="copula_transform")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="45",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_copula, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

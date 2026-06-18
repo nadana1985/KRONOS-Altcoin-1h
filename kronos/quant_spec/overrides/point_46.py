@@ -5,11 +5,12 @@ Point 46: Cross-Sectional Information-Gain Feature Selection
 from __future__ import annotations
 
 import logging
-from typing import List
+from typing import Any, List
 
 import numba
 import numpy as np
 import pandas as pd
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_46")
 
@@ -82,6 +83,7 @@ def compute_mutual_information(X: np.ndarray, Y: np.ndarray, epsilon: float) -> 
     hist, _, _ = np.histogram2d(X, Y, bins=[bins_x, bins_y])
     p_xy = hist / n
 
+    p_xy = np.ascontiguousarray(p_xy, dtype=np.float64)
     return float(_mi_kernel(p_xy, epsilon))
 
 
@@ -91,64 +93,95 @@ def compute_point_46_override(
     target_col: str,
     W_t: np.ndarray,
     epsilon_t: np.ndarray,
-    symbol: str = ''
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_46", engine)
+
     N = len(df)
     D = len(feature_cols)
 
-    # Cast to ensure proper numeric formats
     w_arr = np.clip(W_t.astype(int), 2, N)
-    eps_arr = np.maximum(epsilon_t.astype(float), 1e-15)
+    eps_arr = np.maximum(epsilon_t.astype(float), cfg.get("epsilon_floor", 1e-15))
 
-    X_vals = df[feature_cols].values
-    Y_vals = df[target_col].values
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target_features": feature_cols,
+        "input_target": target_col,
+        "config_snapshot": dict(cfg)
+    })
 
-    # Output mask of shape (N, D)
-    mask = np.zeros((N, D), dtype=float)
+    try:
+        X_vals = df[feature_cols].values
+        Y_vals = df[target_col].values
+        mask = np.zeros((N, D), dtype=float)
 
-    for t in range(N):
-        w = w_arr[t]
-        eps = eps_arr[t]
+        for t in range(N):
+            w = w_arr[t]
+            eps = eps_arr[t]
 
-        # 1. Structural Boundary Exit for warm-up period
-        if t < w:
-            mask[t] = 1.0
-            continue
+            if t < w:
+                mask[t] = 1.0
+                continue
 
-        # 2. STRICT CAUSALITY BARRIER: Evaluate X[t-w : t-1] against Y[t-w : t-1]
-        start_idx = t - w
-        end_idx = t - 1
+            start_idx = t - w
+            end_idx = t - 1
 
-        x_slice = X_vals[start_idx:end_idx + 1]
-        y_slice = Y_vals[start_idx:end_idx + 1]
+            x_slice = X_vals[start_idx:end_idx + 1]
+            y_slice = Y_vals[start_idx:end_idx + 1]
 
-        mi_scores = np.zeros(D)
-        for j in range(D):
-            mi_scores[j] = compute_mutual_information(x_slice[:, j], y_slice, eps)
+            mi_scores = np.zeros(D)
+            for j in range(D):
+                mi_scores[j] = compute_mutual_information(x_slice[:, j], y_slice, eps)
 
-        total_mi = np.sum(mi_scores)
-        if total_mi <= eps:
-            mask[t] = 1.0
-            continue
+            total_mi = np.sum(mi_scores)
+            if total_mi <= eps:
+                mask[t] = 1.0
+                continue
 
-        # Sort features descending by MI score
-        sorted_idx = np.argsort(mi_scores)[::-1]
-        sorted_mi = mi_scores[sorted_idx]
-        cum_mi = np.cumsum(sorted_mi)
-        threshold = 0.85 * total_mi
+            sorted_idx = np.argsort(mi_scores)[::-1]
+            sorted_mi = mi_scores[sorted_idx]
+            cum_mi = np.cumsum(sorted_mi)
+            threshold = cfg.get("mi_threshold", 0.85) * total_mi
 
-        # Find features capturing at least 85% of Cumulative Information Gain
-        selected_count = np.searchsorted(cum_mi, threshold) + 1
-        selected_indices = sorted_idx[:selected_count]
+            selected_count = np.searchsorted(cum_mi, threshold) + 1
+            selected_indices = sorted_idx[:selected_count]
 
-        step_mask = np.zeros(D, dtype=float)
-        step_mask[selected_indices] = 1.0
-        mask[t] = step_mask
+            step_mask = np.zeros(D, dtype=float)
+            step_mask[selected_indices] = 1.0
+            mask[t] = step_mask
 
-    # 3. The Transport Boundary: cast raw NumPy array back to pd.DataFrame aligned to df.index
-    return pd.DataFrame(mask, index=df.index, columns=feature_cols)
+        result_df = pd.DataFrame(mask, index=df.index, columns=feature_cols)
 
-
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="46",
+                raw_value=pd.Series(df[feature_cols], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(engine_res, (pd.DataFrame, np.ndarray, pd.Series)):
+                return pd.DataFrame(engine_res, index=df.index, columns=feature_cols)
+                
+        return result_df
+
+    except Exception as e:
+        _logger.error(f"[POINT_46] Cross-Sectional MI Feature Selection failed for {symbol}: {e}")
+        fallback_res = pd.DataFrame(1.0, index=df.index, columns=feature_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="46",
+                raw_value=pd.Series(df[feature_cols], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
+
+

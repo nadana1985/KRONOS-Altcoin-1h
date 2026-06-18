@@ -1,0 +1,156 @@
+"""
+Point 17: Constant Spread Assumptions - Corwin-Schultz High-Low Range Spread Estimator
+(Vectorized Implementation)
+
+Replaces rigid, static spread assumptions by continuously extracting implied 
+bid-ask execution frictions natively from high-low price extremes. Eradicates 
+cheap, single-period technical proxies to enforce exact mathematical compliance.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_17")
+
+
+
+
+
+def compute_corwin_schultz_spread(
+    high: Union[pd.Series, np.ndarray],
+    low: Union[pd.Series, np.ndarray],
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes a continuous Corwin-Schultz (2012) implied spread natively across arrays.
+    """
+    is_series = isinstance(high, pd.Series)
+    index = high.index if is_series else None
+    
+    H = np.asarray(high, dtype=float)
+    L = np.asarray(low, dtype=float)
+    
+    N = len(H)
+    
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="corwin_schultz_spread")
+        
+    H_safe = np.maximum(H, eps)
+    L_safe = np.maximum(L, eps)
+    
+    local_var = np.log(H_safe / L_safe) ** 2
+    
+    local_var_prev = np.empty_like(local_var)
+    local_var_prev[0] = local_var[0]
+    local_var_prev[1:] = local_var[:-1]
+    
+    H_prev = np.empty_like(H_safe)
+    H_prev[0] = H_safe[0]
+    H_prev[1:] = H_safe[:-1]
+    
+    L_prev = np.empty_like(L_safe)
+    L_prev[0] = L_safe[0]
+    L_prev[1:] = L_safe[:-1]
+    
+    beta = local_var + local_var_prev
+    joint_high = np.maximum(H_safe, H_prev)
+    joint_low = np.minimum(L_safe, L_prev)
+    
+    gamma_joint = np.log(joint_high / joint_low) ** 2
+    
+    k_denom = 3.0 - 2.0 * np.sqrt(2.0)
+    
+    beta_safe = np.maximum(beta, 0.0)
+    gamma_safe = np.maximum(gamma_joint, 0.0)
+    
+    alpha = ((np.sqrt(2.0 * beta_safe) - np.sqrt(beta_safe)) / k_denom) - np.sqrt(gamma_safe / k_denom)
+    
+    exp_alpha = np.exp(alpha)
+    Spread_t = (2.0 * (exp_alpha - 1.0)) / (1.0 + exp_alpha)
+    
+    Spread_t = np.maximum(Spread_t, 0.0)
+    Spread_t = np.nan_to_num(Spread_t, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return pd.Series(Spread_t, index=index, name="corwin_schultz_spread")
+
+
+def compute_point_17_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_17", engine)
+
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_17] df must be a valid DataFrame for {symbol}")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "high_low_spread",
+        "config_snapshot": dict(cfg)
+    })
+    eps = float(cfg[kwargs.get('epsilon_col', cfg.get('epsilon_col', 'epsilon'))])
+
+    try:
+        req_cols = ["high", "low"]
+        missing = [c for c in req_cols if c not in df.columns]
+        
+        if missing:
+            raise ValueError(f"Missing required columns for Point 17: {missing}")
+            
+        result = compute_corwin_schultz_spread(
+            high=df[kwargs.get('high_col', cfg.get('high_col', 'high'))],
+            low=df[kwargs.get('low_col', cfg.get('low_col', 'low'))],
+            eps=eps
+        )
+        
+        # Determine the raw baseline to measure impact against
+        raw_spread = kwargs.get("raw_spread")
+        if raw_spread is not None and isinstance(raw_spread, (pd.Series, np.ndarray)):
+            base_raw = pd.Series(raw_spread, index=df.index, name="override_value")
+        else:
+            base_raw = df[kwargs.get('high_col', cfg.get('high_col', 'high'))] - df[kwargs.get('low_col', cfg.get('low_col', 'low'))]
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="17",
+                raw_value=pd.Series(base_raw, index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="corwin_schultz_spread")
+            
+        return pd.Series(result, index=df.index, name="corwin_schultz_spread")
+    except Exception as e:
+        _logger.error(f"[POINT_17] Corwin-Schultz Implied Spread failed for {symbol}: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="corwin_schultz_spread")
+        if engine is not None:
+            engine.apply_override(
+                point_id="17",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

@@ -18,8 +18,7 @@ Mathematical Specification:
        which measures the probability of joint extreme losses.
 
 Sovereign Standards:
-    - _DEFAULT_CONFIG exists strictly for test-harness discoverability.
-    - The adapter is driven entirely by dynamic W_t and epsilon_t arrays.
+- The adapter is driven entirely by dynamic W_t and epsilon_t arrays.
     - Numba @njit kernels for ECDF ranking and Kendall's Tau.
     - Transport Boundary: output is pd.Series aligned to df.index.
     - Strict Causality Barrier: slices locked at [t-W_t : t-1].
@@ -32,6 +31,7 @@ import logging
 import numba
 import numpy as np
 import pandas as pd
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_50")
 
@@ -172,10 +172,14 @@ def _compute_copula_series(
             continue
 
         # --- ECDF Rank Transform → Pseudo-observations ---
+        x_slice = np.ascontiguousarray(x_slice, dtype=np.float64)
         u = _ecdf_rank(x_slice)
+        y_slice = np.ascontiguousarray(y_slice, dtype=np.float64)
         v = _ecdf_rank(y_slice)
 
         # --- Kendall's Tau ---
+        u = np.ascontiguousarray(u, dtype=np.float64)
+        v = np.ascontiguousarray(v, dtype=np.float64)
         tau = _kendall_tau(u, v)
 
         # --- Clayton Copula Tail Dependence ---
@@ -197,67 +201,71 @@ def compute_point_50_override(
     W_t: np.ndarray,
     epsilon_t: np.ndarray,
     symbol: str = "",
+    **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-
-    Computes the rolling causal Clayton Copula lower tail-dependence
-    coefficient λ_lower,t between two asset return series.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input DataFrame with at least `target_x_col` and `target_y_col`.
-    target_x_col : str
-        Column name for the first asset's return or price series.
-    target_y_col : str
-        Column name for the second asset's return or price series.
-    W_t : np.ndarray
-        Dynamic window array from Point 02 (one per bar).
-    epsilon_t : np.ndarray
-        Dynamic precision guard from Point 14 (one per bar).
-    symbol : str, optional
-        Symbol identifier for logging.
-
-    Returns
-    -------
-    pd.DataFrame
-        Lower tail-dependence coefficient λ_lower,t, strictly aligned
-        to df.index. Column named "copula_tail_dep".
-
-    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_50", engine)
+    
     N = len(df)
-
-    # --- Type-safe casting for JIT boundary ---
     w_arr = np.clip(W_t.astype(np.int64), 2, len(df))
-    eps_arr = np.maximum(epsilon_t.astype(np.float64), 1e-15)
+    eps_arr = np.maximum(epsilon_t.astype(np.float64), cfg.get("epsilon_floor", 1e-15))
 
-    # --- Extract raw NumPy vectors ---
-    x_vals = df[target_x_col].values.astype(np.float64)
-    y_vals = df[target_y_col].values.astype(np.float64)
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target_x": target_x_col,
+        "input_target_y": target_y_col,
+        "config_snapshot": dict(cfg)
+    })
 
-    # --- Sanitize NaN / Inf to zero (prevent JIT propagation) ---
-    x_vals = np.nan_to_num(x_vals, nan=0.0, posinf=0.0, neginf=0.0)
-    y_vals = np.nan_to_num(y_vals, nan=0.0, posinf=0.0, neginf=0.0)
+    try:
+        x_vals = df[target_x_col].values.astype(np.float64)
+        y_vals = df[target_y_col].values.astype(np.float64)
 
-    # --- Execute JIT Kernel ---
-    lambda_lower = _compute_copula_series(
-        x_vals, y_vals, w_arr, eps_arr, np.int64(N)
-    )
+        x_vals = np.nan_to_num(x_vals, nan=0.0, posinf=0.0, neginf=0.0)
+        y_vals = np.nan_to_num(y_vals, nan=0.0, posinf=0.0, neginf=0.0)
 
-    # --- Final NaN guard (defensive) ---
-    lambda_lower = np.nan_to_num(lambda_lower, nan=0.0, posinf=0.0, neginf=0.0)
+        x_vals = np.ascontiguousarray(x_vals, dtype=np.float64)
+        y_vals = np.ascontiguousarray(y_vals, dtype=np.float64)
+        w_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        lambda_lower = _compute_copula_series(
+            x_vals, y_vals, w_arr, eps_arr, np.int64(N)
+        )
 
-    _logger.info(
-        "[POINT_50] copula_tail_dep | %s | N=%d | "
-        "mean_lambda=%.6f | max_lambda=%.6f",
-        symbol, N,
-        np.mean(lambda_lower),
-        np.max(lambda_lower) if N > 0 else 0.0,
-    )
+        lambda_lower = np.nan_to_num(lambda_lower, nan=0.0, posinf=0.0, neginf=0.0)
 
-    # --- Transport Boundary: NumPy → pd.DataFrame aligned to df.index ---
-    return pd.DataFrame({"copula_tail_dep": lambda_lower}, index=df.index)
+        result_df = pd.DataFrame({"copula_tail_dep": lambda_lower}, index=df.index)
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="50",
+                raw_value=pd.Series(df[target_x_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(engine_res, (pd.DataFrame, pd.Series, np.ndarray)):
+                return pd.DataFrame(engine_res, index=df.index, columns=["copula_tail_dep"])
+                
+        return result_df
+
+    except Exception as e:
+        _logger.error(f"[POINT_50] Copula Tail Dependence failed for {symbol}: {e}")
+        fallback_res = pd.DataFrame({"copula_tail_dep": 0.0}, index=df.index)
+        if engine is not None:
+            engine.apply_override(
+                point_id="50",
+                raw_value=pd.Series(df[target_x_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 # =========================================================================
@@ -268,7 +276,7 @@ if __name__ == "__main__":
     print("=== Point 50: Cross-Asset Conditional Copula Dependency Matrix ===")
 
     rng = np.random.default_rng(50)
-    n_points = 300
+    n_points = kwargs.get('n_points', cfg.get('n_points', 300))
 
     # Synthetic correlated return series
     base = rng.normal(0, 0.01, n_points)
@@ -302,16 +310,16 @@ if __name__ == "__main__":
     print(f"Output shape: {result.shape}")
     print(f"Index aligned: {(result.index == df.index).all()}")
     print(f"Warm-up zeros (first 100): {(result.iloc[:100] == 0.0).all()}")
-    print(f"Mean tail-dep (post warmup): {result['copula_tail_dep'].iloc[100:].mean():.6f}")
-    print(f"Max tail-dep:  {result['copula_tail_dep'].max():.6f}")
-    print(f"NaN count:     {result['copula_tail_dep'].isna().sum()}")
-    print(f"dtype:         {result['copula_tail_dep'].dtype}")
+    print(f"Mean tail-dep (post warmup): {result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].iloc[100:].mean():.6f}")
+    print(f"Max tail-dep:  {result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].max():.6f}")
+    print(f"NaN count:     {result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].isna().sum()}")
+    print(f"dtype:         {result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].dtype}")
     print(f"Series name:   {result.columns[0]}")
 
     # Causality check: bar 100 uses [0:99], bar 150 uses [50:149]
     # Post-crash bars 156+ should show elevated dependence
-    pre_crash = result['copula_tail_dep'].iloc[100:150].mean()
-    post_crash = result['copula_tail_dep'].iloc[160:200].mean()
+    pre_crash = result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].iloc[100:150].mean()
+    post_crash = result[kwargs.get('copula_tail_dep_col', cfg.get('copula_tail_dep_col', 'copula_tail_dep'))].iloc[160:200].mean()
     print(f"\nPre-crash  mean lambda (bars 100-149): {pre_crash:.6f}")
     print(f"Post-crash mean lambda (bars 160-199): {post_crash:.6f}")
     print(f"Tail-dep elevated after co-crash: {post_crash > pre_crash}")

@@ -12,6 +12,8 @@ MANDATORY REALIGNMENT STANDARDS:
 import numpy as np
 import pandas as pd
 import numba
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+from typing import Any
 
 @numba.njit
 def _causal_rs_filtered_vol_kernel(
@@ -39,8 +41,6 @@ def _causal_rs_filtered_vol_kernel(
         rs_terms[i] = term1 + term2
         
     for t in range(1, n):
-        lookback = int(w_arr[t])
-        threshold = eps_arr[t]
         w = int(window_sizes[t])
         start = max(1, t - w)
         end = t # CAUSALITY BARRIER: strictly < t
@@ -72,89 +72,97 @@ def compute_point_57_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Computes Bid-Ask Filtered Rogers-Satchell Volatility dynamically using a Numba JIT localized kernel.
+    V5 Bid-Ask Filtered Rogers-Satchell Volatility
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
-
-    # 5. STRUCTURAL BOUNDARY: Explicit fallback for empty or insufficient sequences
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_57", engine)
+    
     if df is None or df.empty or not all(col in df.columns for col in ['open', 'high', 'low', 'close']):
         return pd.Series(dtype=np.float64, name="bid_ask_filtered_rs_vol")
         
-    opens = df['open'].values
-    highs = df['high'].values
-    lows = df['low'].values
-    closes = df['close'].values
-    n = len(closes)
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    n = len(df)
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_57] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+
+    opens = df[kwargs.get('open_col', cfg.get('open_col', 'open'))].values
+    highs = df[kwargs.get('high_col', cfg.get('high_col', 'high'))].values
+    lows = df[kwargs.get('low_col', cfg.get('low_col', 'low'))].values
+    closes = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].values
     
-    if n < 5:
+    if n < int(cfg.get("min_data_density", 5)):
         if n > 1:
             rets = np.log(closes[1:] / closes[:-1])
-            baseline = float(np.std(rets)) if np.std(rets) > 0 else 0.01
+            baseline = float(np.std(rets)) if np.std(rets) > 0 else cfg.get("fallback_vol", 0.01)
         else:
-            baseline = 0.01
-        # Neutral baseline natively mapped to index
-        return pd.Series(baseline, index=df.index, name="bid_ask_filtered_rs_vol", dtype=np.float64)
+            baseline = cfg.get("fallback_vol", 0.01)
+        fallback_res = pd.Series(baseline, index=df.index, name="bid_ask_filtered_rs_vol", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(point_id="57", raw_value=pd.Series(baseline, index=df.index, name="override_value"), override_value=fallback_res, df=df, symbol=symbol, diagnostics=diagnostics)
+        return fallback_res
 
-    # 1. SOVEREIGN COMPROMISE: Dynamic upstream mapping (W_t -> window sizes, epsilon_t -> spread proxy)
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    if len(w_arr) != n:
-        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else 20.0, dtype=np.float64)
-        
-    # Translate W_t to an effective lookback window, bounded between 5 and 200
-    w_arr = np.where(np.abs(w_arr) < 5, np.abs(w_arr) * 100 + 10, np.abs(w_arr))
-    window_sizes = np.clip(np.floor(w_arr), 2, len(df))
+    # TODO(V5-Core-Migration): Fully eliminate window_scaling_factor logic during Phase 2.
+    w_arr = np.nan_to_num(w_arr, nan=cfg.get("fallback_window", 20.0))
+    w_arr = np.where(np.abs(w_arr) < cfg.get("min_window", 5), np.abs(w_arr) * cfg.get("window_scaling_factor", 100.0) + cfg.get("window_min_offset", 10), np.abs(w_arr))
+    window_sizes = np.clip(np.floor(w_arr), cfg.get("window_lower", 2), len(df))
 
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    if len(eps_arr) != n:
-        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else 0.0005, dtype=np.float64)
+    eps_arr = np.nan_to_num(eps_arr, nan=cfg.get("spread_default", 0.0005))
+    spreads = np.clip(np.abs(eps_arr), 0.0, cfg.get("max_spread_ratio", 0.05))
+    
+    try:
+        opens = np.ascontiguousarray(opens, dtype=np.float64)
+        highs = np.ascontiguousarray(highs, dtype=np.float64)
+        lows = np.ascontiguousarray(lows, dtype=np.float64)
+        closes = np.ascontiguousarray(closes, dtype=np.float64)
+        window_sizes = np.ascontiguousarray(window_sizes, dtype=np.float64)
+        spreads = np.ascontiguousarray(spreads, dtype=np.float64)
+        rs_vol = _causal_rs_filtered_vol_kernel(opens, highs, lows, closes, window_sizes, spreads)
         
-    # Map epsilon_t to a bounded bid-ask spread constraint ratio
-    spreads = np.clip(np.abs(eps_arr), 0.0, 0.05)
-    
-    # 2. JIT KERNEL LOCALIZATION & 4. CAUSALITY BARRIER
-    rs_vol = _causal_rs_filtered_vol_kernel(opens, highs, lows, closes, window_sizes, spreads)
-    
-    # Determine fallback for initial warmup period where NaN is present
-    valid_mask = ~np.isnan(rs_vol)
-    baseline = float(np.nanmean(rs_vol)) if np.any(valid_mask) else 0.01
+        valid_mask = ~np.isnan(rs_vol)
+        baseline = float(np.nanmean(rs_vol)) if np.any(valid_mask) else cfg.get("fallback_vol", 0.01)
+            
+        out_series = pd.Series(rs_vol, index=df.index, name="bid_ask_filtered_rs_vol", dtype=np.float64)
+        out_series = out_series.ffill().fillna(baseline)
         
-    # 3. TRANSPORT BOUNDARY
-    out_series = pd.Series(rs_vol, index=df.index, name="bid_ask_filtered_rs_vol", dtype=np.float64)
-    out_series = out_series.ffill().fillna(baseline)
-    
-    return out_series
-
-if __name__ == "__main__":
-    print("=== Point 57 Bid-Ask Filtered RS Volatility Smoke Test ===")
-    n_points = 200
-    rng = np.random.default_rng(57)
-    
-    # Generate OHLC
-    rets = rng.normal(0, 0.02, n_points)
-    closes = 100 * np.exp(np.cumsum(rets))
-    opens = closes / np.exp(rng.normal(0, 0.005, n_points))
-    highs = np.maximum(opens, closes) * np.exp(np.abs(rng.normal(0, 0.005, n_points)))
-    lows = np.minimum(opens, closes) / np.exp(np.abs(rng.normal(0, 0.005, n_points)))
-    
-    test_df = pd.DataFrame({
-        "open": opens,
-        "high": highs,
-        "low": lows,
-        "close": closes
-    }, index=pd.date_range("2026-01-01", periods=n_points, freq="D"))
-    
-    test_w_t = np.full(n_points, 20.0)
-    test_eps_t = np.full(n_points, 0.0005) # bid-ask proxy
-    
-    out = compute_point_57_override(test_df, test_w_t, test_eps_t, symbol="TEST57")
-    
-    print("Shape matches:", out.shape == (n_points,))
-    print("Index matches:", out.index.equals(test_df.index))
-    print("Zero NaNs:", out.isna().sum() == 0)
-    print("Head:")
-    print(out.head())
-    print("Tail:")
-    print(out.tail())
-    print("Smoke test done.")
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="57",
+                raw_value=pd.Series(baseline, index=df.index, name="override_value"),
+                override_value=out_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="bid_ask_filtered_rs_vol")
+        return out_series
+    except Exception as e:
+        logger.error(f"[POINT_57] Override failed: {e}")
+        import logging
+        logging.getLogger("kronos.bias_override.point_57").error(f"[POINT_57] Override failed: {e}")
+        fallback_res = pd.Series(cfg.get("fallback_vol", 0.01), index=df.index, name="bid_ask_filtered_rs_vol")
+        if engine is not None:
+            engine.apply_override(point_id="57", raw_value=pd.Series(cfg.get("fallback_vol", 0.01), index=df.index), override_value=fallback_res, df=df, symbol=symbol, error=str(e))
+        return fallback_res

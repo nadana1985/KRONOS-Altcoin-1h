@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_84")
 
@@ -127,6 +128,7 @@ def _mahalanobis_kernel(
             cov[j, j] += eps
             
         # Iteration 3: Safe Matrix Inversion natively executing tracking bounds 
+        cov = np.ascontiguousarray(cov, dtype=np.float64)
         inv_cov = _manual_matrix_inverse(cov, p)
         
         # Iteration 4: Evaluate exactly t tracking space independently 
@@ -152,83 +154,95 @@ def _mahalanobis_kernel(
 
 def compute_point_84_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Scale-Invariant Mahalanobis Distance Metric.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_84", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input multi-feature matrix dataframe.
-    W_t : int/float/array
-        Dynamic historical block sizing scaling covariance extraction boundaries.
-    epsilon_t : float/array
-        Matrix inversion ridge tracking scalar explicitly preventing matrix singularity.
-    feature_cols : List[str]
-        Assets evaluated across the spatial domain structure.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Tracking boundaries matching 'mahalanobis_distance' natively mapped precisely to df.index.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
-        return pd.Series(name="mahalanobis_distance", dtype=float)
+        return pd.Series(name="mahalanobis_distance", dtype=np.float64)
         
     if feature_cols is None:
         feature_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
         
     if not feature_cols:
-        return pd.Series(name="mahalanobis_distance", dtype=float)
+        return pd.Series(name="mahalanobis_distance", dtype=np.float64)
         
     n = len(df)
     
-    # Process return iteration limits cleanly to define tracking variances natively
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
-    # Driver Normalization Configurations
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-6), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Kernel Matrix Mapping Target Iterations
-    mahalanobis_dist_arr = _mahalanobis_kernel(
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Sequence mapping bounds explicitly mapping boundaries
-    result_series = pd.Series(mahalanobis_dist_arr, index=df.index, name="mahalanobis_distance")
-    
-    logger.info(f"[POINT_84] Completed Native Mahalanobis Tracking configurations for {symbol}")
-    
-    return result_series
+        mahalanobis_dist_arr = _mahalanobis_kernel(
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(mahalanobis_dist_arr, index=df.index, name="mahalanobis_distance", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"Dist_{len(feature_cols)}_assets",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="84",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="mahalanobis_distance", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_84] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="mahalanobis_distance", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="84",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 84 V5 Mahalanobis Tracking Target Engine Smoke Test ===")
     
     np.random.seed(84)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # 1. Synthesize baseline normally operating feature subset (tight multidimensional correlation tracking standard logic)
     feature_1 = np.random.normal(0, 0.01, n)

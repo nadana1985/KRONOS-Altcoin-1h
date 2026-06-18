@@ -1,0 +1,161 @@
+"""
+Point 25: Static S/R Memory Decay Parameters - Information-Entropy Adaptive Memory Half-Life
+(Vectorized Implementation)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Union, Optional, Any, Dict
+
+import numpy as np
+import pandas as pd
+
+from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
+
+_logger = logging.getLogger("kronos.bias_override.point_25")
+
+
+
+
+
+def compute_entropy_adaptive_memory_decay(
+    entropy_series: Union[pd.Series, np.ndarray],
+    lambda_base: float = None,
+    W: int = None,
+    eps: float = None
+) -> pd.Series:
+    """
+    Computes an adaptive memory decay factor scaled strictly against order-flow entropy natively.
+    """
+    is_series = isinstance(entropy_series, pd.Series)
+    index = entropy_series.index if is_series else None
+    
+    Entropy = np.asarray(entropy_series, dtype=float)
+    N = len(Entropy)
+    
+    if N == 0:
+        return pd.Series(dtype=float, index=index, name="adaptive_memory_decay")
+        
+    safe_mean = np.mean(Entropy) if N > 0 else 0.5
+    pad_Entropy = np.pad(Entropy, (W - 1, 0), mode='constant', constant_values=safe_mean)
+    windows = np.lib.stride_tricks.sliding_window_view(pad_Entropy, window_shape=W)
+    
+    min_raw = np.min(windows, axis=1)
+    max_raw = np.max(windows, axis=1)
+    
+    min_t = np.empty_like(min_raw)
+    max_t = np.empty_like(max_raw)
+    
+    min_t[0] = np.min(Entropy) if N > 0 else 0.0
+    max_t[0] = np.max(Entropy) if N > 0 else 1.0
+    
+    min_t[1:] = min_raw[:-1]
+    max_t[1:] = max_raw[:-1]
+    
+    H_norm_raw = (Entropy - min_t) / (max_t - min_t + eps)
+    H_norm_t = np.clip(H_norm_raw, 0.0, 1.0)
+    
+    lambda_t = lambda_base * (1.0 - H_norm_t)
+    
+    lambda_t = np.nan_to_num(lambda_t, nan=lambda_base, posinf=lambda_base, neginf=0.0)
+    lambda_t = np.clip(lambda_t, 0.0, 1.0)
+    
+    return pd.Series(lambda_t, index=index, name="adaptive_memory_decay")
+
+
+def compute_point_25_override(
+    df: pd.DataFrame,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
+) -> pd.Series:
+    """
+    V5 Static S/R Memory Decay Parameters - Information-Entropy Adaptive Memory Half-Life
+    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_25", engine)
+    
+    if df is None or df.empty:
+        return pd.Series(name="adaptive_memory_decay", dtype=np.float64)
+        
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+
+    n = len(df)
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_25] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+        
+    w_val = int(w_arr[-1]) if n > 0 else int(cfg.get("W", 50))
+    eps_val = float(eps_arr[-1]) if n > 0 else float(cfg.get("epsilon", 1e-8))
+    col_name = cfg.get("entropy_col", "shannon_entropy")
+    l_base = float(cfg.get("lambda_base", 0.5))
+
+    try:
+        col_to_use = col_name if col_name in df.columns else "shannon_entropy"
+        if col_to_use not in df.columns:
+            from kronos.quant_spec.overrides.point_20 import compute_normalized_shannon_count_entropy
+            if "volume" in df.columns and "number_of_trades" in df.columns:
+                entropy_series = compute_normalized_shannon_count_entropy(
+                    df[kwargs.get('volume_col', cfg.get('volume_col', 'volume'))], df[kwargs.get('number_of_trades_col', cfg.get('number_of_trades_col', 'number_of_trades'))]
+                )
+            else:
+                raise ValueError(f"Missing required target column '{col_name}' or prerequisites for Point 25.")
+        else:
+            entropy_series = df[col_to_use]
+            
+        result = compute_entropy_adaptive_memory_decay(
+            entropy_series=entropy_series,
+            lambda_base=l_base,
+            W=w_val,
+            eps=eps_val
+        )
+        
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="25",
+                raw_value=pd.Series(l_base, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="adaptive_memory_decay")
+            
+        return result
+    except Exception as e:
+        _logger.error(f"[POINT_25] Adaptive Entropy Memory Decay failed for {symbol}: {e}")
+        fallback_res = pd.Series(l_base, index=df.index, name="adaptive_memory_decay")
+        if engine is not None:
+            engine.apply_override(
+                point_id="25",
+                raw_value=pd.Series(l_base, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

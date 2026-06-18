@@ -11,11 +11,12 @@ Realigned to V5 standards:
 from __future__ import annotations
 
 import logging
-from typing import List
+from typing import Any, List
 
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_62")
 
@@ -107,65 +108,87 @@ def _causal_ledoit_wolf_kernel(returns: np.ndarray, W_t: int, epsilon_t: float) 
 
 def compute_point_62_override(
     df: pd.DataFrame,
-    W_t: int,
-    epsilon_t: float,
-    asset_cols: List[str]
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Adapter signature for Point 62 Ledoit-Wolf Shrinkage.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_62", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Historical price dataframe for the active asset universe.
-    W_t : int
-        Rolling lookback window.
-    epsilon_t : float
-        Shrinkage target modifier scaling (floor for analytical delta).
-    asset_cols : List[str]
-        List of asset columns to include in the covariance matrix.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Shrunk covariance matrix explicitly aligned to asset_cols.
-    """
+    asset_cols = kwargs.get("asset_cols", df.columns.tolist())
+    
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    w = int(w_arr[-1]) if len(w_arr) > 0 else cfg.get("default_window", 100)
+    eps = float(eps_arr[-1]) if len(eps_arr) > 0 else cfg.get("default_shrinkage", 0.1)
+
     if df.empty or not asset_cols:
         return pd.DataFrame()
         
-    # Extract asset price vectors
-    df_assets = df[asset_cols].copy()
-    
-    # Convert asset price columns into log returns vectors cleanly
-    # (Using shift to compute logarithmic differentiation, handling zeros)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        price_ratio = df_assets / df_assets.shift(1).replace(0, np.nan)
-        log_rets = np.log(price_ratio).fillna(0.0)
-    
-    # Harden Causality Barrier (The t-1 Lock)
-    # Apply [:-1] to isolate the matrix up to exactly the previous bar t-1.
-    # The contemporary bar t never leaks into the covariance matrix.
-    causal_returns = log_rets.iloc[:-1].values
-    
-    # Execute Numba Kernel
-    shrunk_cov = _causal_ledoit_wolf_kernel(
-        returns=causal_returns,
-        W_t=W_t,
-        epsilon_t=epsilon_t
-    )
-    
-    # Transport Boundary Matrix Alignment
-    cov_df = pd.DataFrame(shrunk_cov, index=asset_cols, columns=asset_cols)
-    
-    logger.info(f"[POINT_62] Shrunk Covariance Generated for {len(asset_cols)} assets.")
-    return cov_df
+    try:
+        df_assets = df[asset_cols].copy()
+        
+        with np.errstate(divide='ignore', invalid='ignore'):
+            price_ratio = df_assets / df_assets.shift(1).replace(0, np.nan)
+            log_rets = np.log(price_ratio).fillna(0.0)
+        
+        causal_returns = log_rets.iloc[:-1].values
+        causal_returns = np.ascontiguousarray(causal_returns, dtype=np.float64)
+        
+        shrunk_cov = _causal_ledoit_wolf_kernel(
+            returns=causal_returns,
+            W_t=w,
+            epsilon_t=eps
+        )
+        
+        cov_df = pd.DataFrame(shrunk_cov, index=asset_cols, columns=asset_cols)
+        
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": w,
+            "epsilon_t_tail": eps,
+            "input_target": "asset_cols",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="62",
+                raw_value=pd.Series(df[asset_cols].iloc[-1], index=df.index, name="raw_value"), # Snapshot as surrogate for matrix operation history
+                override_value=cov_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return cov_df # DataFrame covariance matrix
+            
+        return cov_df
+        
+    except Exception as e:
+        logger.error(f"[POINT_62] Shrinkage error: {e}")
+        fallback_df = pd.DataFrame(np.eye(len(asset_cols)), index=asset_cols, columns=asset_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="62",
+                raw_value=pd.Series(df[asset_cols].iloc[-1] if not df.empty else None, index=df.index, name="raw_value"),
+                override_value=fallback_df,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_df
 
 
 if __name__ == "__main__":
     print("=== Point 62 V5 Ledoit-Wolf Covariance Smoke Test ===")
     
     np.random.seed(62)
-    n_days = 252
+    n_days = kwargs.get('n_days', cfg.get('n_days', 252))
     assets = ["BTC", "ETH", "SOL", "ADA"]
     p = len(assets)
     
@@ -183,16 +206,17 @@ if __name__ == "__main__":
     df = pd.DataFrame(prices, index=idx, columns=assets)
     
     # Add some dummy non-asset columns to verify filtering
-    df["market_volume"] = 100000
-    df["funding_rate"] = 0.001
+    df[kwargs.get('market_volume_col', cfg.get('market_volume_col', 'market_volume'))] = 100000
+    df[kwargs.get('funding_rate_col', cfg.get('funding_rate_col', 'funding_rate'))] = 0.001
     
     # Execute the adapter
     print("\nExecuting compute_point_62_override...")
     cov_matrix = compute_point_62_override(
         df=df,
-        W_t=100,
-        epsilon_t=0.1,
-        asset_cols=assets
+        W_t=np.array([100]),
+        epsilon_t=np.array([0.1]),
+        asset_cols=assets,
+        symbol="TEST"
     )
     
     print("\n--- Transport Boundary Matrix Integrity ---")

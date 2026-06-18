@@ -17,6 +17,7 @@ from typing import Any, List, Optional, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_76")
 
@@ -139,36 +140,23 @@ def _causal_mi_kernel(
 
 def compute_point_76_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[int, float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Mutual Information Feature Weighting Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_76", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data containing the specific target feature matrices.
-    W_t : int/float/array
-        Dynamic rolling matrix historical slice boundary width.
-    epsilon_t : int/float/array
-        Histogram bin sizing parameter 'K' scaling precision.
-    feature_cols : List[str]
-        List of specific features to evaluate mutual information against the target.
-    target_col : str
-        The specific dependent response target column.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame of tracking MI coefficients mapped to df.index cleanly separated by feature logic headers.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
         return pd.DataFrame()
         
@@ -180,50 +168,75 @@ def compute_point_76_override(
         
     n = len(df)
     
-    # Isolate targets and features into numerical arrays based on periodic difference (stationarity transforms)
-    y_df = df[target_col].pct_change().fillna(0.0)
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    
-    y_arr = y_df.values
-    X_arr = X_df.values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_bins", 15), dtype=np.float64)
+
+    try:
+        y_df = df[target_col].pct_change().fillna(0.0)
+        X_df = df[feature_cols].pct_change().fillna(0.0)
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        y_arr = y_df.values
+        X_arr = X_df.values
         
-    # Execute Localized Probability Estimation Kernel
-    mi_matrix = _causal_mi_kernel(
-        X_arr=X_arr,
-        y_arr=y_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    mi_cols = [f"{col}_mi_weight" for col in feature_cols]
-    result_df = pd.DataFrame(mi_matrix, index=df.index, columns=mi_cols)
-    
-    logger.info(f"[POINT_76] Completed Mutual Information Weighting loop for {symbol}")
-    
-    return result_df
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        y_arr = np.ascontiguousarray(y_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        mi_matrix = _causal_mi_kernel(
+            X_arr=X_arr,
+            y_arr=y_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        mi_cols = [f"{col}_mi_weight" for col in feature_cols]
+        result_df = pd.DataFrame(mi_matrix, index=df.index, columns=mi_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="76",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=mi_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_76] Override failed: {e}")
+        mi_cols = [f"{col}_mi_weight" for col in feature_cols]
+        fallback_res = pd.DataFrame(0.0, index=df.index, columns=mi_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="76",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 76 V5 Mutual Information Engine Smoke Test ===")
     
     np.random.seed(76)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # 1. Feature 1: Completely random noise (Decoupled)
     f1_rets = np.random.normal(0, 0.01, n)
@@ -265,8 +278,8 @@ if __name__ == "__main__":
     extracted_weights = mi_weights.iloc[900]
     
     print("\n--- V5 Causal Mutual Information Matrix ---")
-    print(f"Random Noise (F1) MI Weight: {extracted_weights['f1_noise_mi_weight']:.4f}")
-    print(f"Non-Linear Feature (F2) MI Weight: {extracted_weights['f2_nonlinear_mi_weight']:.4f}")
+    print(f"Random Noise (F1) MI Weight: {extracted_weights[kwargs.get('f1_noise_mi_weight_col', cfg.get('f1_noise_mi_weight_col', 'f1_noise_mi_weight'))]:.4f}")
+    print(f"Non-Linear Feature (F2) MI Weight: {extracted_weights[kwargs.get('f2_nonlinear_mi_weight_col', cfg.get('f2_nonlinear_mi_weight_col', 'f2_nonlinear_mi_weight'))]:.4f}")
     
-    success = (extracted_weights['f2_nonlinear_mi_weight'] > extracted_weights['f1_noise_mi_weight'] * 2.0)
+    success = (extracted_weights[kwargs.get('f2_nonlinear_mi_weight_col', cfg.get('f2_nonlinear_mi_weight_col', 'f2_nonlinear_mi_weight'))] > extracted_weights[kwargs.get('f1_noise_mi_weight_col', cfg.get('f1_noise_mi_weight_col', 'f1_noise_mi_weight'))] * 2.0)
     print(f"\nOperational Check: Did MI successfully bypass linear-dependency blindness and extract the hidden non-linear structure? {success}")

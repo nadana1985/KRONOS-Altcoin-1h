@@ -13,6 +13,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
@@ -22,44 +23,55 @@ _logger = logging.getLogger("kronos.bias_override.point_04")
 
 
 
-def compute_strict_rolling_percentile_rank(
-    X: Union[pd.Series, np.ndarray],
-    W: int,
-    warmup_rank: float = None,
-) -> Union[pd.Series, np.ndarray]:
+@njit(cache=True)
+def _compute_point_04_kernel(
+    arr: np.ndarray,
+    W_t: np.ndarray,
+    warmup_rank: float,
+) -> np.ndarray:
     """
-    Computes a strictly causal rolling percentile rank.
+    JIT Kernel: strictly causal rolling empirical percentile rank.
+    For each bar t, rank = (#historical values <= arr[t]) / valid_count.
+    Mathematically equivalent to the vectorized sliding_window_view approach.
     """
-    is_series = isinstance(X, pd.Series)
-    X_arr = np.asarray(X, dtype=float)
-    
-    N = len(X_arr)
-    
-    # Initialize output array with the neutral warmup_rank baseline for warm-up index 't' < W
-    R = np.full(N, warmup_rank, dtype=float)
-    
-    if N > W:
-        windows = np.lib.stride_tricks.sliding_window_view(X_arr, window_shape=W)
-        X_hist = windows[:-1]  # shape: (N - W, W)
-        X_t = X_arr[W:]  # shape: (N - W,)
-        X_t_expanded = X_t[:, np.newaxis]  # shape: (N - W, 1)
-        
-        indicators = (X_hist <= X_t_expanded)
-        valid_hist = ~np.isnan(X_hist)
-        indicators = indicators & valid_hist
-        valid_counts = valid_hist.sum(axis=1)
-        
-        valid_counts = np.maximum(valid_counts, 1)
-        rank_t = indicators.sum(axis=1) / valid_counts
-        rank_t = np.where(np.isnan(X_t), warmup_rank, rank_t)
-        
-        R[W:] = rank_t
-        
-    R = np.clip(R, 0.0, 1.0)
-        
-    if is_series:
-        return pd.Series(R, index=X.index, name="rank_transform")
-        
+    n = len(arr)
+    R = np.full(n, warmup_rank, dtype=np.float64)
+
+    for t in range(1, n):
+        w = int(W_t[t])
+
+        # CAUSALITY BARRIER: Only use historical data strictly up to t-1
+        if w < 2 or t < w:
+            continue
+
+        x_t = arr[t]
+        if np.isnan(x_t):
+            R[t] = warmup_rank
+            continue
+
+        start_idx = t - w
+        valid_count = 0
+        rank_sum = 0
+
+        for i in range(start_idx, t):
+            v = arr[i]
+            if not np.isnan(v):
+                valid_count += 1
+                if v <= x_t:
+                    rank_sum += 1
+
+        if valid_count == 0:
+            R[t] = warmup_rank
+        else:
+            R[t] = rank_sum / valid_count
+
+    # Clip to [0, 1]
+    for i in range(n):
+        if R[i] < 0.0:
+            R[i] = 0.0
+        elif R[i] > 1.0:
+            R[i] = 1.0
+
     return R
 
 
@@ -70,64 +82,70 @@ def compute_point_04_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_04", engine)
     
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_04] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
-    window = int(kwargs.get("W", kwargs.get("window", cfg["W"])))
-    warmup_rank = float(cfg["warmup_rank"])
-    
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        "config_snapshot": dict(cfg)
+    })
+    warmup_rank = float(cfg.get("warmup_rank", 0.5))
+
     try:
-        # Determine the signal/history proxy to rank
         signal = kwargs.get("history_proxy", kwargs.get("signal"))
         if signal is None:
             target_column = kwargs.get("target_column")
-            if target_column is not None and df_in is not None and target_column in df_in.columns:
-                signal = df_in[target_column]
-            elif df_in is not None:
-                if "close" in df_in.columns:
-                    signal = df_in["close"]
-                else:
-                    signal = df_in.iloc[:, 0]
-            elif isinstance(raw_value, (pd.Series, np.ndarray)):
-                signal = raw_value
+            price_col = kwargs.get("price_col", cfg.get("price_col", "close"))
+            if target_column is not None and target_column in df.columns:
+                signal = df[target_column]
+            elif price_col in df.columns:
+                signal = df[price_col]
             else:
-                raise ValueError("No historical signal/proxy/DataFrame available for Point 04 rank computation.")
-                
-        result = compute_strict_rolling_percentile_rank(signal, W=window, warmup_rank=warmup_rank)
-        
+                signal = df.iloc[:, 0]
+
+        # Array Extraction & Alignment
+        signal_arr = np.ascontiguousarray(signal.values if isinstance(signal, pd.Series) else signal, dtype=np.float64)
+
+        # JIT Boundary
+        result = _compute_point_04_kernel(signal_arr, w_arr, warmup_rank)
+
+        # Index Repackaging
+        result_series = pd.Series(result, index=df.index, name="rank_transform")
+
         if engine is not None:
-            raw_scalar = float(raw_value) if isinstance(raw_value, (int, float)) else 0.0
-            val_out = result.iloc[-1] if hasattr(result, "iloc") and len(result) > 0 else float(result[-1]) if hasattr(result, "__len__") and len(result) > 0 else float(result)
-            return engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="04",
-                raw_value=raw_scalar,
-                override_value=val_out,
-                df=df_in,
+                raw_value=pd.Series(signal, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="rank_transform")
+
+        return result_series
+        
     except Exception as e:
         _logger.error(f"[POINT_04] Rolling Rank Transform failed for {symbol}: {e}")
-        fallback_val = pd.Series(warmup_rank, index=df_in.index, name="rank_transform") if df_in is not None else np.array([])
+        fallback_val = pd.Series(warmup_rank, index=df.index, name="rank_transform")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="04",
-                raw_value=raw_value if isinstance(raw_value, (int, float)) else 0.0,
-                override_value=warmup_rank,
-                df=df_in,
+                raw_value=pd.Series(signal if 'signal' in locals() else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_val,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_val, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_val

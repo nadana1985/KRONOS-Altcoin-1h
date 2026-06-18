@@ -16,6 +16,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_79")
 
@@ -111,85 +112,93 @@ def _cpvc_kernel(
 
 def compute_point_79_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[int, float, np.ndarray, pd.Series],
-    n_splits: int = 5,
-    k_test: int = 2,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Combinatorial Purged and Embargoed Cross-Validation Matrix.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_79", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input targeted asset data.
-    W_t : int/float/array
-        Forward label event horizon window size defining Purge ranges.
-    epsilon_t : int/float/array
-        Embargo bar leakage block width eliminating post-test correlation.
-    n_splits : int
-        Total contiguous subsets array is shattered into (N).
-    k_test : int
-        Number of test blocks deployed in each permutation grouping (K).
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Combinatorial CV mapping matrix holding [-1: Train, 0: Drop, 1: Test] states aligned to df.index.
-    """
+    n_splits = int(kwargs.get("n_splits", cfg.get("n_splits", 5)))
+    k_test = int(kwargs.get("k_test", cfg.get("k_test", 2)))
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
     n_samples = len(df)
     
-    # Boundary integrity constraints
     if n_splits < 2 or k_test >= n_splits or k_test < 1:
-        # Failsafe defaults safely passing straight index tracking matrix
         return pd.DataFrame(-1, index=df.index, columns=["Fold_Fallback"])
         
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n_samples, int(W_t))
+    if len(w_arr) != n_samples:
+        w_arr = np.full(n_samples, w_arr[0] if len(w_arr) > 0 else cfg.get("default_purge", 15), dtype=np.float64)
+    if len(eps_arr) != n_samples:
+        eps_arr = np.full(n_samples, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_embargo", 10), dtype=np.float64)
+
+    try:
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n_samples, int(epsilon_t))
+        cv_matrix = _cpvc_kernel(
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr,
+            n_samples=n_samples,
+            N=n_splits,
+            K=k_test
+        )
         
-    # Execute Localized CV Matrix Builder Kernel
-    cv_matrix = _cpvc_kernel(
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr,
-        n_samples=n_samples,
-        N=n_splits,
-        K=k_test
-    )
-    
-    # Transport boundary implementation
-    num_folds = cv_matrix.shape[1]
-    cv_cols = [f"Fold_{i+1}" for i in range(num_folds)]
-    
-    result_df = pd.DataFrame(cv_matrix, index=df.index, columns=cv_cols)
-    
-    logger.info(f"[POINT_79] Completed Combinatorial Purged CV Generation ({num_folds} folds) for {symbol}")
-    
-    return result_df
+        num_folds = cv_matrix.shape[1]
+        cv_cols = [f"Fold_{i+1}" for i in range(num_folds)]
+        
+        result_df = pd.DataFrame(cv_matrix, index=df.index, columns=cv_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"CV_{n_splits}_splits",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="79",
+                raw_value=pd.Series(df.iloc[:, 0] if not df.empty else pd.Series(dtype=float), index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=cv_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_79] Override failed: {e}")
+        fallback_res = pd.DataFrame(-1, index=df.index, columns=["Fold_Fallback"])
+        if engine is not None:
+            engine.apply_override(
+                point_id="79",
+                raw_value=pd.Series(df.iloc[:, 0] if not df.empty else pd.Series(dtype=float), index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 79 V5 Combinatorial Purged CV Smoke Test ===")
     
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     idx_dt = pd.date_range("2021-01-01", periods=n)
     df = pd.DataFrame({"dummy": np.random.randn(n)}, index=idx_dt)
     
@@ -204,7 +213,7 @@ if __name__ == "__main__":
     )
     
     print("\n--- Structural Cross-Validation Boundary Verification (Fold 1) ---")
-    fold_1 = cv_results["Fold_1"]
+    fold_1 = cv_results[kwargs.get('Fold_1_col', cfg.get('Fold_1_col', 'Fold_1'))]
     
     # Fold 1 should mathematically map to test blocks [0, 1] -> Indices 0 to 399
     # The immediate embargo boundary therefore begins at index 400

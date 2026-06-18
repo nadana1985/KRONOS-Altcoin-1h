@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_63")
 
@@ -26,20 +27,20 @@ def _probit_approx(p: float) -> float:
     """
     Beasley-Springer-Moro approximation for the inverse normal CDF (probit).
     """
-    a0 = 2.50662823884
+    a0 = kwargs.get('a0', cfg.get('a0', 2.50662823884))
     a1 = -18.61500062529
-    a2 = 41.39119773534
+    a2 = kwargs.get('a2', cfg.get('a2', 41.39119773534))
     a3 = -25.44106049637
     b1 = -8.47351093090
-    b2 = 23.08336743743
+    b2 = kwargs.get('b2', cfg.get('b2', 23.08336743743))
     b3 = -21.06224101826
-    b4 = 3.13082909833
+    b4 = kwargs.get('b4', cfg.get('b4', 3.13082909833))
     c0 = -2.78718931138
     c1 = -2.29796479134
-    c2 = 4.85014127135
-    c3 = 2.32121276858
-    d1 = 3.5438892008
-    d2 = 1.63706780097
+    c2 = kwargs.get('c2', cfg.get('c2', 4.85014127135))
+    c3 = kwargs.get('c3', cfg.get('c3', 2.32121276858))
+    d1 = kwargs.get('d1', cfg.get('d1', 3.5438892008))
+    d2 = kwargs.get('d2', cfg.get('d2', 1.63706780097))
     
     y = p - 0.5
     if abs(y) < 0.42:
@@ -106,75 +107,88 @@ def _causal_quantile_transform_kernel(
 
 def compute_point_63_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Quantile Transform Mapping (Non-Parametric).
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_63", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data containing the target column.
-    W_t : int/float/array
-        Dynamic lookback array driver.
-    epsilon_t : float/array
-        Distribution clip bounds array driver (e.g., 0.01 to prevent infs).
-    target_col : str
-        Column to transform (usually computes returns first).
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series named "normalized_quantile" strictly aligned to df.index.
-    """
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
-        return pd.Series(name="normalized_quantile", dtype=float)
+        return pd.Series(name="normalized_quantile", dtype=np.float64)
         
     n = len(df)
     
-    # Calculate returns for non-parametric ECDF analysis
-    returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 0.01), dtype=np.float64)
+
+    try:
+        returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        returns_arr = np.ascontiguousarray(returns_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Kernel
-    transformed_arr = _causal_quantile_transform_kernel(
-        returns_arr=returns_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(transformed_arr, index=df.index, name="normalized_quantile")
-    logger.info(f"[POINT_63] Completed Quantile Transform Mapping for {symbol}")
-    
-    return result_series
+        transformed_arr = _causal_quantile_transform_kernel(
+            returns_arr=returns_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(transformed_arr, index=df.index, name="normalized_quantile", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="63",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="normalized_quantile", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_63] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="normalized_quantile", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="63",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 63 V5 Quantile Transform Smoke Test ===")
     
     np.random.seed(63)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Generate non-normal heavy-tailed returns (t-distribution)
     heavy_tail_rets = np.random.standard_t(df=3, size=n) * 0.02

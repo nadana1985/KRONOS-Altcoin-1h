@@ -17,6 +17,7 @@ from typing import Any, Optional, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_67")
 
@@ -117,89 +118,101 @@ def _causal_white_hc0_kernel(
 
 def compute_point_67_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    benchmark_df: Optional[pd.DataFrame] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Rolling White's Heteroskedasticity-Consistent (HC0) Standard Error Estimator.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_67", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Target asset data.
-    W_t : int/float/array
-        Dynamic rolling regression lookback array.
-    epsilon_t : float/array
-        Matrix ridge regression stabilization floor array.
-    benchmark_df : pd.DataFrame
-        Optional explicit benchmark dataframe.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Series named "heteroskedastic_se" aligned to df.index.
-    """
+    benchmark_df = kwargs.get("benchmark_df", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or "close" not in df.columns:
-        return pd.Series(name="heteroskedastic_se", dtype=float)
+        return pd.Series(name="heteroskedastic_se", dtype=np.float64)
         
     n = len(df)
     
-    # Calculate target returns
-    y_arr = pd.to_numeric(df["close"], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Resolve Benchmark Returns
-    if benchmark_df is not None and not benchmark_df.empty:
-        b_col = benchmark_df.columns[0]
-        b_arr = pd.to_numeric(benchmark_df[b_col], errors="coerce").pct_change().fillna(0.0).values
-    elif "benchmark" in df.columns:
-        b_arr = pd.to_numeric(df["benchmark"], errors="coerce").pct_change().fillna(0.0).values
-    else:
-        logger.warning(f"[POINT_67] No benchmark provided for {symbol}. Using zeros.")
-        b_arr = np.zeros(n)
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_ridge", 1e-5), dtype=np.float64)
+
+    try:
+        y_arr = pd.to_numeric(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], errors="coerce").pct_change().fillna(0.0).values
         
-    # Construct Independent Matrix X = [Benchmark, Intercept]
-    X_arr = np.column_stack((b_arr, np.ones(n, dtype=np.float64)))
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+        if benchmark_df is not None and not benchmark_df.empty:
+            b_col = benchmark_df.columns[0]
+            b_arr = pd.to_numeric(benchmark_df[b_col], errors="coerce").pct_change().fillna(0.0).values
+        elif "benchmark" in df.columns:
+            b_arr = pd.to_numeric(df[kwargs.get('benchmark_col', cfg.get('benchmark_col', 'benchmark'))], errors="coerce").pct_change().fillna(0.0).values
+        else:
+            logger.warning(f"[POINT_67] No benchmark provided for {symbol}. Using zeros.")
+            b_arr = np.zeros(n)
+            
+        X_arr = np.column_stack((b_arr, np.ones(n, dtype=np.float64)))
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        y_arr = np.ascontiguousarray(y_arr, dtype=np.float64)
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute JIT Kernel
-    hc0_se_arr = _causal_white_hc0_kernel(
-        y_arr=y_arr,
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(hc0_se_arr, index=df.index, name="heteroskedastic_se")
-    logger.info(f"[POINT_67] Completed HC0 SE Mapping for {symbol}")
-    
-    return result_series
+        hc0_se_arr = _causal_white_hc0_kernel(
+            y_arr=y_arr,
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(hc0_se_arr, index=df.index, name="heteroskedastic_se", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": "close",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="67",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="heteroskedastic_se", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_67] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="heteroskedastic_se", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="67",
+                raw_value=pd.Series(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 67 V5 HC0 Standard Error Smoke Test ===")
     
     np.random.seed(67)
-    n = 300
+    n = kwargs.get('n', cfg.get('n', 300))
     
     # Generate Benchmark Returns
     market_ret = np.random.normal(0.0005, 0.01, n)

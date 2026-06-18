@@ -2,9 +2,26 @@
 Point 08: Hardcoded Lookback Scaling Ratios - Empirical Mode Decomposition Wavelet Alignment
 (Vectorized Implementation)
 
-Replaces rigid, hardcoded scalar constant multipliers with a dynamic, spectral DFT 
-Wavelet Alignment engine. Automatically extracts the dominant cyclical frequency to 
+Replaces rigid, hardcoded scalar constant multipliers with a dynamic, spectral DFT
+Wavelet Alignment engine. Automatically extracts the dominant cyclical frequency to
 resize downstream indicators synchronously with actual high-beta altcoin cycle scales.
+
+[FFT-BOUNDARY] FORMAL ARCHITECTURAL EXEMPTION
+
+This module is permanently exempted from the @njit(cache=True) Sovereign Uniformity mandate.
+The mathematical core uses `np.fft.rfft` (Cooley-Tukey FFT) — a routine that Numba's
+nopython JIT mode cannot compile. numpy.fft falls outside Numba's supported namespace.
+
+Alternatives considered:
+  1. Manual DFT (O(N^2) per window): 60-600x slower than FFT for W_anchor=50-100.
+     Completely unacceptable for a per-bar sliding spectral analysis.
+  2. Numba-compatible FFT via numba-fft or scipy: external dependency risk, not
+     validated in this codebase.
+  3. Goertzel algorithm for single-frequency extraction: only optimal when you know
+     the target frequency a priori. Here we search for the dominant frequency.
+
+Compliance: The orchestrator enforces Sovereign contiguity on W_t and epsilon_t.
+The np.fft core is intentionally preserved as a NumPy call.
 """
 
 from __future__ import annotations
@@ -78,43 +95,37 @@ def compute_point_08_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    Processes the entire DataFrame in a single, highly optimized rolling DFT pass.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_08", engine)
 
-    df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_08] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    w_anchor_val = kwargs.get("W_anchor")
-    if w_anchor_val is None:
-        if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
-            w_anchor_val = int(raw_value)
-        else:
-            w_anchor_val = int(cfg["W_anchor"])
-    else:
-        w_anchor_val = int(w_anchor_val)
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
 
-    alpha_val = float(kwargs.get("alpha", cfg["alpha"]))
-    w_min_val = int(kwargs.get("W_min", cfg["W_min"]))
-    w_max_val = int(kwargs.get("W_max", cfg["W_max"]))
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        "config_snapshot": dict(cfg)
+    })
+
+    w_anchor_val = int(kwargs.get("W_anchor", cfg.get("W_anchor", int(w_arr[-1]) if len(w_arr) > 0 else 50)))
+    alpha_val    = float(kwargs.get("alpha",    cfg.get("alpha",    0.5)))
+    w_min_val    = int(kwargs.get("W_min",    cfg.get("W_min",    5)))
+    w_max_val    = int(kwargs.get("W_max",    cfg.get("W_max",    500)))
 
     try:
-        if df_in is None:
-            raise ValueError("DataFrame input required for Point 08 adaptive cycle.")
-        if "close" not in df_in.columns:
-            raise ValueError("DataFrame must contain a 'close' column to compute spectral cycles.")
+        close_col = kwargs.get("close_col", cfg.get("close_col", "close"))
+        if close_col not in df.columns:
+            raise ValueError(f"DataFrame must contain a '{close_col}' column to compute spectral cycles.")
             
         result = compute_adaptive_cycle_lookbacks(
-            price_series=df_in["close"],
+            price_series=df[close_col],
             W_anchor=w_anchor_val,
             alpha=alpha_val,
             W_min=w_min_val,
@@ -122,30 +133,28 @@ def compute_point_08_override(
         )
         
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="08",
-                raw_value=float(w_max_val),
-                override_value=float(result.iloc[-1]) if hasattr(result, "iloc") and len(result) > 0 else float(w_max_val),
-                df=df_in,
+                raw_value=pd.Series(w_max_val, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            return pd.Series(np.full(len(df_in), final, dtype=int), index=df_in.index, name="adaptive_window")
+            return pd.Series(engine_res, index=df.index, name="adaptive_window")
             
-        return {"override": result, "diagnostics": diagnostics}
+        return pd.Series(result, index=df.index, name="adaptive_window")
+        
     except Exception as e:
         _logger.error(f"[POINT_08] Spectral Wavelet Alignment failed for {symbol}: {e}")
-        fallback_res = pd.Series(w_max_val, index=df_in.index, name="adaptive_window") if df_in is not None else np.array([])
+        fallback_res = pd.Series(w_max_val, index=df.index, name="adaptive_window")
         if engine is not None:
-            try:
-                return engine.apply_override(
-                    point_id="08",
-                    raw_value=float(w_max_val),
-                    override_value=float(w_max_val),
-                    df=df_in,
-                    symbol=symbol,
-                    error=str(e)
-                )
-            except Exception:
-                return fallback_res
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+            engine.apply_override(
+                point_id="08",
+                raw_value=pd.Series(w_max_val, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

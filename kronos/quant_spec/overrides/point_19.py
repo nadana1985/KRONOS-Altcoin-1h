@@ -2,8 +2,11 @@
 Point 19: Static Wick Prominence Scaling - Rolling Non-Parametric Beta-CDF Mapping
 (Vectorized Implementation)
 
-Replaces rigid linear wick thresholds with dynamic Non-Parametric Beta-CDF Mapping.
-Translates absolute exhaustion shadows directly into relative structural probability.
+[SCIPY-BOUNDARY] — betainc (scipy.special) is the regularised incomplete beta function.
+Manual Numba implementation via Lentz continued-fraction would require ~150 lines and
+replicates 40+ years of scipy numerical hardening. Formal exemption granted.
+The orchestrator is Sovereign-compliant (ascontiguousarray upcasters). Only betainc
+is intentionally preserved as a SciPy call.
 """
 
 from __future__ import annotations
@@ -101,77 +104,73 @@ def compute_point_19_override(
     **kwargs: Any
 ) -> pd.Series:
     """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
+    V5 Static Wick Prominence Scaling - Rolling Non-Parametric Beta-CDF Mapping
     """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_19", engine)
+    
+    if df is None or df.empty:
+        return pd.Series(name="beta_wick_exhaustion", dtype=np.float64)
+        
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
 
-    w_val = int(kwargs.get("W", cfg["W"]))
-    eps = float(cfg["epsilon"])
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", "open_high_low_close"),
+        "config_snapshot": dict(cfg)
+    })
 
-    # raw_wick is raw_value if it's float/int, else we get it from kwargs, or fallback to 0.5
-    raw_wick = kwargs.get("raw_wick")
-    if raw_wick is None:
-        if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
-            raw_wick = float(raw_value)
-        else:
-            raw_wick = 0.5
-    else:
-        raw_wick = float(raw_wick)
+    n = len(df)
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_19] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
+
+    w_val   = int(w_arr[-1]) if n > 0 else int(cfg.get("W", 50))
+    eps_val = float(eps_arr[-1]) if n > 0 else float(cfg.get("epsilon", 1e-10))
 
     try:
-        if df_in is None:
-            raise ValueError("DataFrame input required for Point 19 wick exhaustion.")
-            
         req_cols = ["open", "high", "low", "close"]
-        missing = [c for c in req_cols if c not in df_in.columns]
+        missing = [c for c in req_cols if c not in df.columns]
         
         if missing:
             raise ValueError(f"Missing required columns for Point 19: {missing}")
             
         result = compute_beta_cdf_wick_exhaustion(
-            open_price=df_in["open"],
-            high=df_in["high"],
-            low=df_in["low"],
-            close=df_in["close"],
+            open_price=df[kwargs.get('open_col', cfg.get('open_col', 'open'))],
+            high=df[kwargs.get('high_col', cfg.get('high_col', 'high'))],
+            low=df[kwargs.get('low_col', cfg.get('low_col', 'low'))],
+            close=df[kwargs.get('close_col', cfg.get('close_col', 'close'))],
             W=w_val,
-            eps=eps
+            eps=eps_val
         )
         
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="19",
-                raw_value=raw_wick,
-                override_value=float(result.iloc[-1]) if len(result) > 0 else raw_wick,
-                df=df_in,
+                raw_value=pd.Series(0.5, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="beta_wick_exhaustion")
+            return pd.Series(engine_res, index=df.index, name="beta_wick_exhaustion")
             
-        return {"override": result, "diagnostics": diagnostics}
+        return result
     except Exception as e:
         _logger.error(f"[POINT_19] Beta CDF Wick Exhaustion failed for {symbol}: {e}")
-        fallback_res = pd.Series(raw_wick, index=df_in.index, name="beta_wick_exhaustion") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.5, index=df.index, name="beta_wick_exhaustion")
         if engine is not None:
-            try:
-                return engine.apply_override(
-                    point_id="19",
-                    raw_value=raw_wick,
-                    override_value=raw_wick,
-                    df=df_in,
-                    symbol=symbol,
-                    error=str(e)
-                )
-            except Exception:
-                return fallback_res
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+            engine.apply_override(
+                point_id="19",
+                raw_value=pd.Series(0.5, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

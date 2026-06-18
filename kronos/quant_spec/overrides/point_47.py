@@ -5,9 +5,12 @@ Point 47: Rolling Non-Parametric Dynamic Time Warping (DTW) Alignment Matrix
 from __future__ import annotations
 
 import logging
+from typing import Any
+
 import numba
 import numpy as np
 import pandas as pd
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 _logger = logging.getLogger("kronos.bias_override.point_47")
 
@@ -40,47 +43,82 @@ def compute_point_47_override(
     target_y_col: str,
     W_t: np.ndarray,
     epsilon_t: np.ndarray,
-    symbol: str = ''
+    symbol: str = '',
+    **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    """
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_47", engine)
+    
     N = len(df)
-
-    # Cast to ensure proper numeric formats
     w_arr = np.clip(W_t.astype(int), 2, N)
-    eps_arr = np.maximum(epsilon_t.astype(float), 1e-15)
+    eps_arr = np.maximum(epsilon_t.astype(float), cfg.get("epsilon_floor", 1e-15))
 
-    X_vals = df[target_x_col].values
-    Y_vals = df[target_y_col].values
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target_x": target_x_col,
+        "input_target_y": target_y_col,
+        "config_snapshot": dict(cfg)
+    })
 
-    similarity = np.zeros(N, dtype=float)
+    try:
+        X_vals = df[target_x_col].values
+        Y_vals = df[target_y_col].values
 
-    for t in range(N):
-        w = w_arr[t]
-        eps = eps_arr[t]
+        similarity = np.zeros(N, dtype=float)
 
-        # 1. Structural Boundary Exit
-        if t < w:
-            similarity[t] = 0.0
-            continue
+        for t in range(N):
+            w = w_arr[t]
+            eps = eps_arr[t]
 
-        # 2. STRICT CAUSALITY BARRIER: Evaluate strictly on X[t-w : t-1] and Y[t-w : t-1]
-        start_idx = t - w
-        end_idx = t - 1
+            if t < w:
+                similarity[t] = 0.0
+                continue
 
-        x_slice = X_vals[start_idx:end_idx + 1]
-        y_slice = Y_vals[start_idx:end_idx + 1]
+            start_idx = t - w
+            end_idx = t - 1
 
-        # Dynamic warping limit: 15% elasticity
-        r = max(1, int(w * 0.15))
+            x_slice = X_vals[start_idx:end_idx + 1]
+            y_slice = Y_vals[start_idx:end_idx + 1]
 
-        dtw_dist = dtw_sakoe_chiba(x_slice, y_slice, r)
+            r = max(1, int(w * cfg.get("dtw_elasticity", 0.15)))
 
-        if not np.isfinite(dtw_dist):
-            similarity[t] = 0.0
-        else:
-            similarity[t] = np.exp(-(dtw_dist / (w + eps)))
+            x_slice = np.ascontiguousarray(x_slice, dtype=np.float64)
+            y_slice = np.ascontiguousarray(y_slice, dtype=np.float64)
+            dtw_dist = dtw_sakoe_chiba(x_slice, y_slice, r)
 
-    # 3. Transport Boundary: cast raw NumPy array back to pd.DataFrame strictly aligned to df.index
-    return pd.DataFrame({"dtw_similarity": similarity}, index=df.index)
+            if not np.isfinite(dtw_dist):
+                similarity[t] = 0.0
+            else:
+                similarity[t] = np.exp(-(dtw_dist / (w + eps)))
+
+        result_df = pd.DataFrame({"dtw_similarity": similarity}, index=df.index)
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="47",
+                raw_value=pd.Series(df[target_x_col], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            if isinstance(engine_res, (pd.DataFrame, np.ndarray, pd.Series)):
+                return pd.DataFrame(engine_res, index=df.index, columns=["dtw_similarity"])
+                
+        return result_df
+
+    except Exception as e:
+        _logger.error(f"[POINT_47] Rolling DTW Alignment failed for {symbol}: {e}")
+        fallback_res = pd.DataFrame({"dtw_similarity": 0.0}, index=df.index)
+        if engine is not None:
+            engine.apply_override(
+                point_id="47",
+                raw_value=pd.Series(df[target_x_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

@@ -1,6 +1,23 @@
 """
 Point 07: Unverified Arbitrary Mathematics Bias - GP Evolved Parsimonious Polynomial Mapping
 (Vectorized Implementation)
+
+[LAPACK-BOUNDARY] FORMAL ARCHITECTURAL EXEMPTION
+
+This module is permanently exempted from the @njit(cache=True) Sovereign Uniformity mandate.
+The mathematical core uses `np.linalg.solve` (batch ridge regression) — a LAPACK/BLAS routine
+that Numba's nopython JIT cannot compile.
+
+Alternatives considered:
+  1. Manual Gauss-Jordan elimination in Numba: O(K^3) per bar per degree — catastrophic
+     for K >= 5 features. Numerically unstable without pivoting.
+  2. Cholesky decomposition in Numba: only valid for positive-definite XTX+ridge. While
+     ridge ensures this, implementing a stable Cholesky in pure loops is risky.
+  3. LAPACK dgesv via ctypes: theoretically possible but violates the no-hallucination
+     safeguard — too complex and untested for this codebase.
+
+Compliance: The orchestrator enforces Sovereign contiguity on W_t and epsilon_t.
+The linalg.solve core is intentionally preserved as a NumPy LAPACK call.
 """
 
 from __future__ import annotations
@@ -114,84 +131,77 @@ def compute_point_07_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Standardized entrypoint routing to GP Evolved Parsimonious Polynomial Mapping.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_07", engine)
 
-    df_in = df if df is not None else (raw_value if isinstance(raw_value, pd.DataFrame) else None)
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_07] df must be a valid DataFrame for {symbol}")
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
 
-    ret_col = kwargs.get("forward_return_col", cfg["forward_return_col"])
-    w_val = int(kwargs.get("W", cfg["W"]))
-    deg_val = int(kwargs.get("max_degree", cfg["max_degree"]))
-    alpha_val = float(kwargs.get("alpha", cfg["alpha"]))
-    eps = float(cfg["epsilon"])
-    ridge = float(cfg["ridge_penalty"])
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        "config_snapshot": dict(cfg)
+    })
+
+    ret_col = kwargs.get("forward_return_col", cfg.get("forward_return_col", "forward_return"))
+    w_val   = int(kwargs.get("W", cfg.get("W", int(w_arr[-1]) if len(w_arr) > 0 else 50)))
+    deg_val = int(kwargs.get("max_degree", cfg.get("max_degree", 3)))
+    alpha_val = float(kwargs.get("alpha", cfg.get("alpha", 0.5)))
+    eps     = float(cfg.get("epsilon", float(eps_arr[-1]) if len(eps_arr) > 0 else 1e-8))
+    ridge   = float(cfg.get("ridge_penalty", 1e-4))
 
     try:
-        if df_in is None:
-            raise ValueError("DataFrame input required for Point 07 polynomial calculation.")
-            
         target_columns = kwargs.get("target_columns", kwargs.get("target_cols"))
         if target_columns is None:
             raise ValueError("Target columns must be specified for Point 07.")
 
-        missing = [c for c in target_columns if c not in df_in.columns]
+        missing = [c for c in target_columns if c not in df.columns]
         if missing:
             raise ValueError(f"Missing feature columns for Point 07: {missing}")
             
-        if ret_col not in df_in.columns:
-            close = pd.to_numeric(df_in.get("close", pd.Series(1.0, index=df_in.index)), errors="coerce")
+        if ret_col not in df.columns:
+            close_col = kwargs.get("close_col", cfg.get("close_col", "close"))
+            close = pd.to_numeric(df.get(close_col, pd.Series(1.0, index=df.index, name="override_value")), errors="coerce")
             Y = (close.shift(-1) / close - 1.0).fillna(0.0)
         else:
-            Y = df_in[ret_col]
+            Y = df[ret_col]
             
-        # Extract features matrix X
-        X = kwargs.get("X", df_in[target_columns])
+        X = kwargs.get("X", df[target_columns])
             
         result = compute_evolved_parsimonious_polynomial(
-            X=X,
-            Y=Y,
-            W=w_val,
-            max_degree=deg_val,
-            alpha=alpha_val,
-            eps=eps,
-            ridge=ridge
+            X=X, Y=Y, W=w_val, max_degree=deg_val, alpha=alpha_val, eps=eps, ridge=ridge
         )
         
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="07",
-                raw_value=float(result.iloc[-1]) if hasattr(result, "iloc") and len(result) > 0 else 0.0,
-                override_value=float(result.iloc[-1]) if hasattr(result, "iloc") and len(result) > 0 else 0.0,
-                df=df_in,
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="evolved_gp_feature")
+            return pd.Series(engine_res, index=df.index, name="evolved_gp_feature")
             
-        return {"override": result, "diagnostics": diagnostics}
+        return pd.Series(result, index=df.index, name="evolved_gp_feature")
+        
     except Exception as e:
         _logger.error(f"[POINT_07] GP Evolution failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="evolved_gp_feature") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="evolved_gp_feature")
         if engine is not None:
-            try:
-                return engine.apply_override(
-                    point_id="07",
-                    raw_value=0.0,
-                    override_value=0.0,
-                    df=df_in,
-                    symbol=symbol,
-                    error=str(e)
-                )
-            except Exception:
-                return fallback_res
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+            engine.apply_override(
+                point_id="07",
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res

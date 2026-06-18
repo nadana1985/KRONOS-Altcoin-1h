@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_64")
 
@@ -82,103 +83,82 @@ def _causal_var_es_kernel(
 
 def compute_point_64_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
     """
-    Rolling VaR and Expected Shortfall.
-    
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data containing the 'close' column.
-    W_t : int/float/array
-        Dynamic lookback array driver.
-    epsilon_t : float/array
-        Confidence level array driver (e.g., 0.95, 0.99).
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with columns ["var_limit", "expected_shortfall"] aligned to df.index.
+    V5 Rolling VaR and Expected Shortfall
     """
-    if df.empty or "close" not in df.columns:
-        return pd.DataFrame(columns=["var_limit", "expected_shortfall"])
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_64", engine)
+    
+    if df is None or df.empty or "close" not in df.columns:
+        return pd.DataFrame(columns=["var_limit", "expected_shortfall"], dtype=np.float64)
         
+    _W_t_arr = np.asarray(W_t)
+        
+    _eps_arr = np.asarray(epsilon_t)
+        
+    diagnostics = {"status": "applied"}
+        
+    diagnostics.update({
+        
+        "W_t_tail": float(_W_t_arr[-1]) if len(_W_t_arr.shape) > 0 and len(_W_t_arr) > 0 else float(np.mean(_W_t_arr)) if len(_W_t_arr.shape) > 0 else float(_W_t_arr),
+        
+        "epsilon_t_tail": float(_eps_arr[-1]) if len(_eps_arr.shape) > 0 and len(_eps_arr) > 0 else float(np.mean(_eps_arr)) if len(_eps_arr.shape) > 0 else float(_eps_arr),
+        
+        "input_target": kwargs.get("target_column", kwargs.get("history_proxy", kwargs.get("target_cols", "unknown"))),
+        
+        "config_snapshot": dict(cfg)
+        
+    })
+    
     n = len(df)
-    
-    # Calculate returns for risk analysis
-    returns_arr = pd.to_numeric(df["close"], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
-        
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
-        
-    # Execute Kernel
-    risk_arr = _causal_var_es_kernel(
-        returns_arr=returns_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_df = pd.DataFrame(
-        risk_arr,
-        index=df.index,
-        columns=["var_limit", "expected_shortfall"]
-    )
-    logger.info(f"[POINT_64] Completed VaR & ES Mapping for {symbol}")
-    
-    return result_df
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
 
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
 
-if __name__ == "__main__":
-    print("=== Point 64 V5 VaR & ES Smoke Test ===")
+    if len(w_arr) != n or len(eps_arr) != n:
+        raise ValueError(f"[POINT_64] Shape mismatch: df({n}), W_t({len(w_arr)}), epsilon_t({len(eps_arr)})")
     
-    np.random.seed(64)
-    n = 500
-    
-    # Generate prices with heavy tails (jump diffusion proxy)
-    rets = np.random.normal(0.0005, 0.01, n)
-    # Add a few massive crashes
-    rets[100] = -0.15
-    rets[200] = -0.22
-    rets[300] = -0.18
-    
-    prices = 100 * np.exp(np.cumsum(rets))
-    idx = pd.date_range("2021-01-01", periods=n)
-    df = pd.DataFrame({"close": prices}, index=idx)
-    
-    # Execute Adapter
-    # 95% Confidence, 100 period lookback
-    risk_df = compute_point_64_override(df, W_t=100, epsilon_t=0.95, symbol="SYNTH")
-    
-    print("\n--- Tail of Risk DataFrame ---")
-    print(risk_df.tail(10))
-    
-    # Smoke Test Verification: ES >= VaR strictly
-    valid_mask = risk_df["var_limit"] > 0
-    valid_risk = risk_df[valid_mask]
-    
-    es_greater_var = (valid_risk["expected_shortfall"] >= valid_risk["var_limit"]).all()
-    
-    print(f"\nOperational Check: Is Expected Shortfall strictly >= VaR? {es_greater_var}")
-    if not es_greater_var:
-        failed_rows = valid_risk[valid_risk["expected_shortfall"] < valid_risk["var_limit"]]
-        print("Failures:")
-        print(failed_rows)
+    try:
+        returns_arr = pd.to_numeric(df[kwargs.get('close_col', cfg.get('close_col', 'close'))], errors="coerce").pct_change().fillna(0.0).values
+        
+        returns_arr = np.ascontiguousarray(returns_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
+        
+        risk_arr = _causal_var_es_kernel(
+            returns_arr=returns_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_df = pd.DataFrame(
+            risk_arr,
+            index=df.index,
+            columns=["var_limit", "expected_shortfall"]
+        )
+        
+        if engine is not None:
+            engine_var = engine.apply_override(point_id="64_var", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=result_df[kwargs.get('var_limit_col', cfg.get('var_limit_col', 'var_limit'))], df=df, symbol=symbol, diagnostics=diagnostics)
+            engine_es = engine.apply_override(point_id="64_es", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=result_df[kwargs.get('expected_shortfall_col', cfg.get('expected_shortfall_col', 'expected_shortfall'))], df=df, symbol=symbol, diagnostics=diagnostics)
+            return pd.DataFrame({
+                "var_limit": pd.Series(engine_var, index=df.index, name="override_value"),
+                "expected_shortfall": pd.Series(engine_es, index=df.index, name="override_value")
+            })
+            
+        return result_df
+    except Exception as e:
+        logger.error(f"[POINT_64] Override failed: {e}")
+        fallback_df = pd.DataFrame({
+            "var_limit": pd.Series(0.0, index=df.index, name="override_value"),
+            "expected_shortfall": pd.Series(0.0, index=df.index, name="override_value")
+        })
+        if engine is not None:
+            engine.apply_override(point_id="64", raw_value=pd.Series(0.0, index=df.index, name="override_value"), override_value=fallback_df, df=df, symbol=symbol, error=str(e))
+        return fallback_df

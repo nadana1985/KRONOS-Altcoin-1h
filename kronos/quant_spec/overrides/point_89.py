@@ -17,6 +17,7 @@ from typing import Any, Union, Optional, List
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_89")
 
@@ -154,7 +155,7 @@ def _gmm_em_kernel(
                 cov[k, j, j] = global_var[j] + eps
                 
         # Iteration 2: Expectation-Maximization Algorithm Tracking Natively
-        max_iter = 10
+        max_iter = kwargs.get('max_iter', cfg.get('max_iter', 10))
         gamma = np.zeros((lookback, K), dtype=np.float64)
         
         for it in range(max_iter):
@@ -164,7 +165,7 @@ def _gmm_em_kernel(
             
             for k in range(K):
                 inv_c, d = _inv_and_det(cov[k], p)
-                if d < 1e-12: d = 1e-12
+                if d < 1e-12: d = kwargs.get('d', cfg.get('d', 1e-12))
                 inv_covs[k] = inv_c
                 dets[k] = d
                 
@@ -221,12 +222,13 @@ def _gmm_em_kernel(
         dets = np.zeros(K, dtype=np.float64)
         for k in range(K):
             inv_c, d = _inv_and_det(cov[k], p)
-            if d < 1e-12: d = 1e-12
+            if d < 1e-12: d = kwargs.get('d', cfg.get('d', 1e-12))
             inv_covs[k] = inv_c
             dets[k] = d
             
         row_sum = 0.0
         for k in range(K):
+            x_t = np.ascontiguousarray(x_t, dtype=np.float64)
             pdf_val = _mvn_pdf(x_t, mu[k], inv_covs[k], dets[k], p)
             val = pi[k] * pdf_val
             out[t, k] = val
@@ -244,33 +246,22 @@ def _gmm_em_kernel(
 
 def compute_point_89_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    feature_cols: Optional[List[str]] = None,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.DataFrame:
-    """
-    Gaussian Mixture Model (GMM) Soft Membership Engine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_89", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data limits tracking explicit targets securely correctly natively.
-    W_t : int/float/array
-        Dynamic historical block sizing mapping GMM EM iteration distributions limit.
-    epsilon_t : float/array
-        Convergence target and Matrix inversion Ridge stabilizer fault floor tracking cleanly.
-    feature_cols : List[str]
-        Explicit structural targets evaluated mapped natively across spatial bounds sequentially.
-    symbol : str
-        Optional identifier target strings tracking limit securely cleanly correctly natively.
-        
-    Returns
-    -------
-    pd.DataFrame
-        Dynamic probability distribution targets tracking clusters specifically aligned against df.index natively.
-    """
+    feature_cols = kwargs.get("feature_cols", None)
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty:
         return pd.DataFrame()
         
@@ -282,47 +273,71 @@ def compute_point_89_override(
         
     n = len(df)
     
-    # Process return limits cleanly tracking standard iterations
-    X_df = df[feature_cols].pct_change().fillna(0.0)
-    X_arr = X_df.values
-    
-    # Driver Normalizations Tracking Sequences Exactly
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 200), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 1e-8), dtype=np.float64)
+
+    try:
+        X_df = df[feature_cols].pct_change().fillna(0.0)
+        X_arr = X_df.values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        X_arr = np.ascontiguousarray(X_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execution Tracking Output
-    # Hardcoded K=2 tracking distinct regimes cleanly natively structurally.
-    gmm_probs = _gmm_em_kernel(
-        X_arr=X_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr,
-        K=2
-    )
-    
-    cluster_cols = [f"gmm_cluster_{i}_prob" for i in range(2)]
-    result_df = pd.DataFrame(gmm_probs, index=df.index, columns=cluster_cols)
-    
-    logger.info(f"[POINT_89] Completed Native EM Gaussian Clustering Probabilities natively mapped for {symbol}")
-    
-    return result_df
+        gmm_probs = _gmm_em_kernel(
+            X_arr=X_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr,
+            K=2
+        )
+        
+        cluster_cols = [f"gmm_cluster_{i}_prob" for i in range(2)]
+        result_df = pd.DataFrame(gmm_probs, index=df.index, columns=cluster_cols)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": f"GMM_{len(feature_cols)}_features",
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="89",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=result_df,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.DataFrame(engine_res, index=df.index, columns=cluster_cols)
+            
+        return result_df
+
+    except Exception as e:
+        logger.error(f"[POINT_89] Override failed: {e}")
+        cluster_cols = [f"gmm_cluster_{i}_prob" for i in range(2)]
+        fallback_res = pd.DataFrame(0.5, index=df.index, columns=cluster_cols)
+        if engine is not None:
+            engine.apply_override(
+                point_id="89",
+                raw_value=pd.Series(df[feature_cols[0]] if feature_cols else df.iloc[:, 0], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 89 V5 Gaussian Mixture Model (GMM) Smoke Test ===")
     
     np.random.seed(89)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # 1. Synthesize rapidly alternating regimes so the trailing window always contains both distributions
     feature_A = np.zeros(n)
@@ -351,12 +366,12 @@ if __name__ == "__main__":
     
     # Evaluate Explicit regime boundaries mapping probabilities cleanly separating structures natively
     # T=400 to 450 is a quiet regime block
-    prob_quiet_state_c0 = gmm_results["gmm_cluster_0_prob"].iloc[410:440].mean()
-    prob_quiet_state_c1 = gmm_results["gmm_cluster_1_prob"].iloc[410:440].mean()
+    prob_quiet_state_c0 = gmm_results[kwargs.get('gmm_cluster_0_prob_col', cfg.get('gmm_cluster_0_prob_col', 'gmm_cluster_0_prob'))].iloc[410:440].mean()
+    prob_quiet_state_c1 = gmm_results[kwargs.get('gmm_cluster_1_prob_col', cfg.get('gmm_cluster_1_prob_col', 'gmm_cluster_1_prob'))].iloc[410:440].mean()
     
     # T=450 to 500 is a crash regime block
-    prob_crash_state_c0 = gmm_results["gmm_cluster_0_prob"].iloc[460:490].mean()
-    prob_crash_state_c1 = gmm_results["gmm_cluster_1_prob"].iloc[460:490].mean()
+    prob_crash_state_c0 = gmm_results[kwargs.get('gmm_cluster_0_prob_col', cfg.get('gmm_cluster_0_prob_col', 'gmm_cluster_0_prob'))].iloc[460:490].mean()
+    prob_crash_state_c1 = gmm_results[kwargs.get('gmm_cluster_1_prob_col', cfg.get('gmm_cluster_1_prob_col', 'gmm_cluster_1_prob'))].iloc[460:490].mean()
     
     print("\n--- Structural Gaussian Soft Membership Probabilities Tracking Performance ---")
     print(f"Low Volatility Regime (Quiet): Component 0 Probability: {prob_quiet_state_c0:.4f} | Component 1: {prob_quiet_state_c1:.4f}")

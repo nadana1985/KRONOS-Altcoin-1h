@@ -25,9 +25,9 @@ def compute_info_weighted_rolling(returns: pd.Series, entropy: pd.Series, cfg: d
     Exposes Information-Weighted Rolling Operators (Point 44).
     """
     n = min(len(returns), len(entropy))
-    min_density = kwargs["min_data_density"]
-    fallback_weighted = kwargs["fallback_weighted"]
-    window = kwargs["window"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_weighted = cfg.get("fallback_weighted", 0.5)
+    window = cfg.get("window", 20)
 
     if n < min_density:
         return {"weighted_value": fallback_weighted, "quality_proxy": 0.5}
@@ -36,6 +36,7 @@ def compute_info_weighted_rolling(returns: pd.Series, entropy: pd.Series, cfg: d
         val = utils_compute_information_weighted_rolling(returns, entropy, window)
         return {"weighted_value": float(val), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_44] Override failed: {e}")
         _logger.debug(f"Information Weighted Rolling failed: {e}")
         return {"weighted_value": fallback_weighted, "quality_proxy": 0.5}
 
@@ -47,60 +48,63 @@ def compute_point_44_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_44", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_44] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_weighted"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_weighted"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "close_returns",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is not None:
-            rets = returns if returns is not None else (df_in["close"].pct_change() if "close" in df_in.columns else None)
-            ent = entropy if entropy is not None else (df_in["shannon_entropy"] if "shannon_entropy" in df_in.columns else None)
-        else:
-            rets = returns
-            ent = entropy
-
-        if rets is None or ent is None:
-            raise ValueError("Missing returns or entropy series for Point 44.")
+        if "close" not in df.columns:
+            raise ValueError("Missing close series for Point 44 returns calculation.")
+            
+        rets = df[kwargs.get('close_col', cfg.get('close_col', 'close'))].pct_change().fillna(0.0)
+        ent = df[kwargs.get('shannon_entropy_col', cfg.get('shannon_entropy_col', 'shannon_entropy'))] if "shannon_entropy" in df.columns else pd.Series(1.0, index=df.index, name="override_value")
 
         res_dict = compute_info_weighted_rolling(rets, ent, cfg)
-        override_val = float(res_dict["weighted_value"])
+        override_val = float(res_dict[kwargs.get('weighted_value_col', cfg.get('weighted_value_col', 'weighted_value'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="information_weighted_value")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="44",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(rets, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="information_weighted_value")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_44] Info-Weighted Rolling failed for {symbol}: {e}")
+        fallback_weighted = float(cfg.get("fallback_weighted", 0.5))
+        fallback_res = pd.Series(fallback_weighted, index=df.index, name="information_weighted_value")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="44",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_weighted, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

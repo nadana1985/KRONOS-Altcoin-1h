@@ -25,24 +25,25 @@ def compute_wavelet_decomp(series: pd.Series, cfg: dict) -> dict:
     Exposes Multiresolution Wavelet Decomposition (Point 43).
     """
     n = len(series)
-    min_density = kwargs["min_data_density"]
-    fallback_ortho = kwargs["fallback_orthogonality"]
-    levels = kwargs["levels"]
+    min_density = cfg.get("min_data_density", 10)
+    fallback_ortho = cfg.get("fallback_orthogonality", 0.5)
+    levels = cfg.get("levels", 3)
 
     if n < min_density:
         return {"energy_distribution": [1.0], "orthogonality_score": fallback_ortho, "quality_proxy": 0.5}
 
     try:
         result = utils_compute_wavelet_decomposition(series, levels)
-        energy = result["energy"]
+        energy = result[kwargs.get('energy_col', cfg.get('energy_col', 'energy'))]
         # Orthogonality score: how evenly distributed the energy is
         if len(energy) > 1:
             uniform = 1.0 / len(energy)
             ortho = 1.0 - sum((e - uniform) ** 2 for e in energy) * len(energy)
         else:
-            ortho = 0.5
+            ortho = kwargs.get('ortho', cfg.get('ortho', 0.5))
         return {"energy_distribution": energy, "orthogonality_score": float(np.clip(ortho, 0, 1)), "quality_proxy": 0.7}
     except Exception as e:
+        logger.error(f"[POINT_43] Override failed: {e}")
         _logger.debug(f"Wavelet decomposition failed: {e}")
         return {"energy_distribution": [1.0], "orthogonality_score": fallback_ortho, "quality_proxy": 0.5}
 
@@ -54,58 +55,62 @@ def compute_point_43_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_43", engine)
 
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_43] df must be a valid DataFrame for {symbol}")
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = float(kwargs["fallback_orthogonality"])
-    else:
-        df_in = df
-        raw_val = float(raw_value) if raw_value is not None else float(kwargs["fallback_orthogonality"])
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": "close",
+        "config_snapshot": dict(cfg)
+    })
 
     try:
-        if df_in is not None:
-            s = series if series is not None else (df_in["close"] if "close" in df_in.columns else None)
-        else:
-            s = series
-
-        if s is None:
-            raise ValueError("Missing series data for Point 43.")
+        if "close" not in df.columns:
+            raise ValueError("Missing close series data for Point 43.")
+            
+        s = df[kwargs.get('close_col', cfg.get('close_col', 'close'))]
 
         res_dict = compute_wavelet_decomp(s, cfg)
-        override_val = float(res_dict["orthogonality_score"])
+        override_val = float(res_dict[kwargs.get('orthogonality_score_col', cfg.get('orthogonality_score_col', 'orthogonality_score'))])
+        
+        result_series = pd.Series(override_val, index=df.index, name="orthogonality_score")
 
         if engine is not None:
-            return float(engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="43",
-                raw_value=raw_val,
-                override_value=override_val,
-                df=df_in,
+                raw_value=pd.Series(s, index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
-            ))
-        return override_val
+            )
+            return pd.Series(engine_res, index=df.index, name="orthogonality_score")
+            
+        return result_series
 
     except Exception as e:
         _logger.error(f"[POINT_43] Wavelet Decomposition failed for {symbol}: {e}")
+        fallback_ortho = float(cfg.get("fallback_orthogonality", 0.5))
+        fallback_res = pd.Series(fallback_ortho, index=df.index, name="orthogonality_score")
+        
         if engine is not None:
-            return float(engine.apply_override(
+            engine.apply_override(
                 point_id="43",
-                raw_value=raw_val,
-                override_value=raw_val,
-                df=df_in,
+                raw_value=pd.Series(fallback_ortho, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
-            ))
-        return raw_val
+            )
+        return fallback_res

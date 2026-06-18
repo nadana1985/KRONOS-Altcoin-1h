@@ -17,6 +17,7 @@ from typing import Any, Union
 import numpy as np
 import pandas as pd
 from numba import njit
+from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
 
 logger = logging.getLogger("kronos.bias_override.point_74")
 
@@ -39,7 +40,7 @@ def _causal_cusum_kernel(
     S_neg = 0.0
     
     # Standard CUSUM drift allowance (target threshold for standard deviations)
-    target_drift = 0.5
+    target_drift = kwargs.get('target_drift', cfg.get('target_drift', 0.5))
     
     for t in range(n):
         lookback = int(W_t_arr[t])
@@ -99,75 +100,88 @@ def _causal_cusum_kernel(
 
 def compute_point_74_override(
     df: pd.DataFrame,
-    W_t: Union[int, float, np.ndarray, pd.Series],
-    epsilon_t: Union[float, np.ndarray, pd.Series],
-    target_col: str = "close",
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    CUSUM Structural Break Detector.
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_74", engine)
     
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input data dataframe.
-    W_t : int/float/array
-        Dynamic lookback array establishing the baseline regime length.
-    epsilon_t : float/array
-        Critical filter threshold value 'h'.
-    target_col : str
-        Target column for extraction.
-    symbol : str
-        Optional identifier.
-        
-    Returns
-    -------
-    pd.Series
-        Trinary break signal (+1, 0, -1) Series mapped to df.index under "cusum_break_signal".
-    """
+    target_col = kwargs.get("target_col", "close")
+
+    _W = np.asarray(W_t)
+    w_arr = np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64)
+
     if df.empty or target_col not in df.columns:
-        return pd.Series(name="cusum_break_signal", dtype=float)
+        return pd.Series(name="cusum_break_signal", dtype=np.float64)
         
     n = len(df)
     
-    # Calculate returns
-    returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
-    
-    # Driver Normalization
-    if isinstance(W_t, pd.Series):
-        W_t_arr = W_t.values
-    elif isinstance(W_t, np.ndarray):
-        W_t_arr = W_t
-    else:
-        W_t_arr = np.full(n, int(W_t))
+    if len(w_arr) != n:
+        w_arr = np.full(n, w_arr[0] if len(w_arr) > 0 else cfg.get("default_lookback", 100), dtype=np.float64)
+    if len(eps_arr) != n:
+        eps_arr = np.full(n, eps_arr[0] if len(eps_arr) > 0 else cfg.get("default_epsilon", 3.0), dtype=np.float64)
+
+    try:
+        returns_arr = pd.to_numeric(df[target_col], errors="coerce").pct_change().fillna(0.0).values
         
-    if isinstance(epsilon_t, pd.Series):
-        eps_arr = epsilon_t.values
-    elif isinstance(epsilon_t, np.ndarray):
-        eps_arr = epsilon_t
-    else:
-        eps_arr = np.full(n, float(epsilon_t))
+        returns_arr = np.ascontiguousarray(returns_arr, dtype=np.float64)
+        W_t_arr = np.ascontiguousarray(w_arr, dtype=np.float64)
+        eps_arr = np.ascontiguousarray(eps_arr, dtype=np.float64)
         
-    # Execute Localized JIT Kernel
-    cusum_signal_arr = _causal_cusum_kernel(
-        y_arr=returns_arr,
-        W_t_arr=W_t_arr,
-        eps_arr=eps_arr
-    )
-    
-    # Transport boundary
-    result_series = pd.Series(cusum_signal_arr, index=df.index, name="cusum_break_signal")
-    logger.info(f"[POINT_74] Completed CUSUM Break Signal tracking for {symbol}")
-    
-    return result_series
+        cusum_signal_arr = _causal_cusum_kernel(
+            y_arr=returns_arr,
+            W_t_arr=W_t_arr,
+            eps_arr=eps_arr
+        )
+        
+        result_series = pd.Series(cusum_signal_arr, index=df.index, name="cusum_break_signal", dtype=np.float64)
+
+        diagnostics = {"status": "applied"}
+        diagnostics.update({
+            "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+            "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+            "input_target": target_col,
+            "config_snapshot": dict(cfg)
+        })
+
+        if engine is not None:
+            engine_res = engine.apply_override(
+                point_id="74",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=result_series,
+                df=df,
+                symbol=symbol,
+                diagnostics=diagnostics
+            )
+            return pd.Series(engine_res, index=df.index, name="cusum_break_signal", dtype=np.float64)
+            
+        return result_series
+
+    except Exception as e:
+        logger.error(f"[POINT_74] Override failed: {e}")
+        fallback_res = pd.Series(0.0, index=df.index, name="cusum_break_signal", dtype=np.float64)
+        if engine is not None:
+            engine.apply_override(
+                point_id="74",
+                raw_value=pd.Series(df[target_col], index=df.index, name="raw_value"),
+                override_value=fallback_res,
+                df=df,
+                symbol=symbol,
+                error=str(e)
+            )
+        return fallback_res
 
 
 if __name__ == "__main__":
     print("=== Point 74 V5 CUSUM Structural Break Smoke Test ===")
     
     np.random.seed(74)
-    n = 1000
+    n = kwargs.get('n', cfg.get('n', 1000))
     
     # Baseline normal regime
     rets = np.random.normal(0, 0.01, n)

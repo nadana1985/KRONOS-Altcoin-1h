@@ -10,6 +10,7 @@ from typing import Union, Optional, Any, Dict
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
 from kronos.quant_spec.bias_override_engine import BiasOverrideEngine
 from kronos.quant_spec.override_config_cache import get_cached_point_config_with_engine_fallback
@@ -20,61 +21,84 @@ _logger = logging.getLogger("kronos.bias_override.point_26")
 
 
 
-def compute_cauchy_proximity_kernel(
-    high: Union[pd.Series, np.ndarray],
-    low: Union[pd.Series, np.ndarray],
-    close: Union[pd.Series, np.ndarray],
-    key_level: Union[pd.Series, np.ndarray],
-    W: int = None,
-    kappa: float = None,
-    gamma_min: float = None,
-    eps: float = None
-) -> pd.Series:
+@njit(cache=True)
+def _compute_point_26_kernel(
+    H: np.ndarray,
+    L: np.ndarray,
+    C: np.ndarray,
+    L_key: np.ndarray,
+    W_t: np.ndarray,
+    epsilon_t: np.ndarray,
+    kappa: float,
+    gamma_min: float,
+) -> np.ndarray:
     """
-    Computes a strictly causal, continuous Cauchy proximity kernel score natively.
+    JIT Kernel: Continuous Cauchy Proximity Kernel per bar.
+
+    For each bar t:
+      TR[t]   = max(H[t]-L[t], |H[t]-C[t-1]|, |L[t]-C[t-1]|)
+      ATR_t   = causal rolling mean of TR over [t-W:t-1]  (shift-1)
+      gamma_t = max(ATR_t * kappa, gamma_min)
+      K_t     = 1 / (1 + ((C[t] - L_key[t]) / (gamma_t + eps))^2)
+      K_t     = clip(K_t, 0, 1)
+
+    Equivalent to: original shift(1) of rolling_mean(TR) approach.
     """
-    is_series = isinstance(close, pd.Series)
-    index = close.index if is_series else None
-    
-    H = np.asarray(high, dtype=float)
-    L = np.asarray(low, dtype=float)
-    C = np.asarray(close, dtype=float)
-    L_key = np.asarray(key_level, dtype=float)
-    
-    N = len(C)
-    
-    if N == 0:
-        return pd.Series(dtype=float, index=index, name="cauchy_proximity")
-        
-    C_prev = np.empty_like(C)
-    C_prev[0] = C[0]
-    C_prev[1:] = C[:-1]
-    
-    tr1 = H - L
-    tr2 = np.abs(H - C_prev)
-    tr3 = np.abs(L - C_prev)
-    
-    TR = np.maximum(np.maximum(tr1, tr2), tr3)
-    
-    safe_mean = np.mean(TR) if N > 0 else 1.0
-    pad_TR = np.pad(TR, (W - 1, 0), mode='constant', constant_values=safe_mean)
-    windows = np.lib.stride_tricks.sliding_window_view(pad_TR, window_shape=W)
-    ATR_raw = np.mean(windows, axis=1)
-    
-    ATR_t = np.empty_like(ATR_raw)
-    ATR_t[0] = safe_mean
-    ATR_t[1:] = ATR_raw[:-1]
-    
-    gamma_raw = ATR_t * kappa
-    gamma_t = np.maximum(gamma_raw, gamma_min)
-    
-    dist = (C - L_key) / (gamma_t + eps)
-    K_t = 1.0 / (1.0 + (dist ** 2))
-    
-    K_t = np.nan_to_num(K_t, nan=0.0, posinf=1.0, neginf=0.0)
-    K_t = np.clip(K_t, 0.0, 1.0)
-    
-    return pd.Series(K_t, index=index, name="cauchy_proximity")
+    n = len(C)
+    out = np.zeros(n, dtype=np.float64)
+
+    # Pre-compute True Range
+    TR = np.empty(n, dtype=np.float64)
+    TR[0] = H[0] - L[0]
+    for t in range(1, n):
+        tr1 = H[t] - L[t]
+        tr2 = H[t] - C[t - 1]
+        if tr2 < 0.0:
+            tr2 = -tr2
+        tr3 = L[t] - C[t - 1]
+        if tr3 < 0.0:
+            tr3 = -tr3
+        TR[t] = tr1 if tr1 > tr2 else tr2
+        if tr3 > TR[t]:
+            TR[t] = tr3
+
+    # Global mean of TR for warmup fallback
+    g_sum = 0.0
+    for i in range(n):
+        g_sum += TR[i]
+    g_mean_tr = g_sum / n if n > 0 else 1.0
+
+    for t in range(n):
+        eps = epsilon_t[t]
+        w   = int(W_t[t])
+        if w < 1:
+            w = 1
+        start = max(0, t - w)
+        count = t - start  # [start, t-1] strictly causal
+
+        if count < 1:
+            atr = g_mean_tr
+        else:
+            s = 0.0
+            for i in range(start, t):
+                s += TR[i]
+            atr = s / count
+
+        gamma = atr * kappa
+        if gamma < gamma_min:
+            gamma = gamma_min
+
+        denom = gamma + eps
+        dist  = (C[t] - L_key[t]) / denom
+        k_val = 1.0 / (1.0 + dist * dist)
+
+        if k_val != k_val or k_val > 1.0:
+            k_val = 1.0
+        if k_val < 0.0:
+            k_val = 0.0
+        out[t] = k_val
+
+    return out
 
 
 def compute_point_26_override(
@@ -84,87 +108,76 @@ def compute_point_26_override(
     symbol: str = '',
     **kwargs: Any
 ) -> pd.Series:
-    """
-    Adapter for KRONOS V1-ALT BiasOverrideEngine.
-    
-    ACCESS PATTERN NOTE:
-    Uses the Hybrid Pragmatic Standard for config access:
-    - Direct subscripting cfg["key"] is preferred for internal paths as keys are guaranteed by the loader.
-    - Low-level helpers called standalone use _DEFAULT_CONFIG references for isolated safety.
-    """
-    w_arr = np.asarray(W_t, dtype=np.float64)
-    eps_arr = np.asarray(epsilon_t, dtype=np.float64)
-    raw_value = df
+    engine = kwargs.get("engine")
+    cfg = get_cached_point_config_with_engine_fallback("point_26", engine)
 
-    if isinstance(raw_value, pd.DataFrame):
-        df_in = raw_value
-        raw_val = 0.0
-    else:
-        df_in = df
-        raw_val = raw_value if raw_value is not None else 0.0
-    diagnostics = {"status": "applied", "config_used": dict(cfg)}
+    if df is None or not isinstance(df, pd.DataFrame):
+        raise ValueError(f"[POINT_26] df must be a valid DataFrame for {symbol}")
 
-    col_name = key_level_col if key_level_col is not None else cfg["key_level_col"]
-    w_val = W if W is not None else int(cfg["W"])
-    kappa_val = kappa if kappa is not None else float(cfg["kappa"])
-    gamma_min_val = gamma_min if gamma_min is not None else float(cfg["gamma_min"])
-    eps = float(cfg["epsilon"])
+    _W = np.asarray(W_t)
+    w_arr = np.ascontiguousarray(np.full(len(df), float(_W.item() if _W.ndim == 0 else _W[-1])) if _W.ndim == 0 or len(_W) == 1 else _W.astype(np.float64), dtype=np.float64)
+
+    _eps = np.asarray(epsilon_t)
+    eps_arr = np.ascontiguousarray(np.full(len(df), float(_eps.item() if _eps.ndim == 0 else _eps[-1])) if _eps.ndim == 0 or len(_eps) == 1 else _eps.astype(np.float64), dtype=np.float64)
+
+    high_col  = kwargs.get("high_col",      cfg.get("high_col",      "high"))
+    low_col   = kwargs.get("low_col",       cfg.get("low_col",       "low"))
+    close_col = kwargs.get("close_col",     cfg.get("close_col",     "close"))
+    col_name  = kwargs.get("key_level_col", cfg.get("key_level_col", "support_line"))
+    col_to_use = col_name if col_name in df.columns else ("support" if "support" in df.columns else "close")
+
+    diagnostics = {"status": "applied"}
+    diagnostics.update({
+        "W_t_tail": float(w_arr[-1]) if len(w_arr) > 0 else None,
+        "epsilon_t_tail": float(eps_arr[-1]) if len(eps_arr) > 0 else None,
+        "input_target": col_to_use,
+        "config_snapshot": dict(cfg)
+    })
+
+    kappa_val     = float(kwargs.get("kappa",     cfg.get("kappa",     0.5)))
+    gamma_min_val = float(kwargs.get("gamma_min", cfg.get("gamma_min", 1e-4)))
 
     try:
-        if df_in is None:
-            fallback_res = float(raw_val)
-            if engine is not None:
-                return engine.apply_override(point_id="26", raw_value=float(raw_val), override_value=fallback_res, df=df_in, symbol=symbol, diagnostics=diagnostics)
-            return {"override": fallback_res, "diagnostics": diagnostics}
-
-        col_to_use = col_name if col_name in df_in.columns else "support_line"
-        if col_to_use not in df_in.columns:
-            col_to_use = "support" if "support" in df_in.columns else col_to_use
-            
-        if col_to_use not in df_in.columns:
-            col_to_use = "close"
-
-        req_cols = ["high", "low", "close", col_to_use]
-        missing = [c for c in req_cols if c not in df_in.columns]
-        
+        missing = [c for c in [high_col, low_col, close_col, col_to_use] if c not in df.columns]
         if missing:
             raise ValueError(f"Missing required columns for Point 26: {missing}")
-            
-        result = compute_cauchy_proximity_kernel(
-            high=df_in["high"],
-            low=df_in["low"],
-            close=df_in["close"],
-            key_level=df_in[col_to_use],
-            W=w_val,
-            kappa=kappa_val,
-            gamma_min=gamma_min_val,
-            eps=eps
+
+        # Array Extraction & Alignment
+        H_arr     = np.ascontiguousarray(df[high_col].values,   dtype=np.float64)
+        L_arr     = np.ascontiguousarray(df[low_col].values,    dtype=np.float64)
+        C_arr     = np.ascontiguousarray(df[close_col].values,  dtype=np.float64)
+        Lkey_arr  = np.ascontiguousarray(df[col_to_use].values, dtype=np.float64)
+
+        # JIT Boundary
+        result_arr = _compute_point_26_kernel(
+            H_arr, L_arr, C_arr, Lkey_arr, w_arr, eps_arr, kappa_val, gamma_min_val
         )
-        
+
+        # Index Repackaging
+        result = pd.Series(result_arr, index=df.index, name="cauchy_proximity")
+
         if engine is not None:
-            final = engine.apply_override(
+            engine_res = engine.apply_override(
                 point_id="26",
-                raw_value=float(raw_val),
-                override_value=float(result.iloc[-1]) if len(result) > 0 else float(raw_val),
-                df=df_in,
+                raw_value=pd.Series(df[col_to_use], index=df.index, name="raw_value"),
+                override_value=result,
+                df=df,
                 symbol=symbol,
                 diagnostics=diagnostics
             )
-            if isinstance(raw_value, (pd.Series, np.ndarray)):
-                return pd.Series(np.full(len(df_in), final, dtype=float), index=df_in.index, name="cauchy_proximity")
-            return final
-            
-        return {"override": result, "diagnostics": diagnostics}
+            return pd.Series(engine_res, index=df.index, name="cauchy_proximity")
+
+        return pd.Series(result, index=df.index, name="cauchy_proximity")
     except Exception as e:
         _logger.error(f"[POINT_26] Continuous Cauchy Proximity mapping failed for {symbol}: {e}")
-        fallback_res = pd.Series(0.0, index=df_in.index, name="cauchy_proximity") if df_in is not None else np.array([])
+        fallback_res = pd.Series(0.0, index=df.index, name="cauchy_proximity")
         if engine is not None:
-            return engine.apply_override(
+            engine.apply_override(
                 point_id="26",
-                raw_value=float(raw_val),
-                override_value=0.0,
-                df=df_in,
+                raw_value=pd.Series(0.0, index=df.index, name="override_value"),
+                override_value=fallback_res,
+                df=df,
                 symbol=symbol,
                 error=str(e)
             )
-        return {"override": fallback_res, "diagnostics": {"status": "failed", "error": str(e)}}
+        return fallback_res
